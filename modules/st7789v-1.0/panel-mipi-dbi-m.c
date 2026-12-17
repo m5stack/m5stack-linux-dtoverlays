@@ -9,7 +9,6 @@
 #include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/gpio/consumer.h>
-#include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/property.h>
@@ -30,10 +29,16 @@
 #include <video/mipi_display.h>
 
 
+/*
+ * TE support is intentionally disabled for now. Keep these definitions here
+ * so TE can be enabled again when the panel wiring and timing are verified.
+ */
+#if 0
 #ifndef MIPI_DCS_SET_TEAR_ON
 #define MIPI_DCS_SET_TEAR_ON		0x35
 #endif
 #define MIPI_DCS_TEAR_MODE_VBLANK	0x00
+#endif
 
 
 struct panel_mipi_dbi_format {
@@ -47,16 +52,17 @@ static const struct panel_mipi_dbi_format panel_mipi_dbi_formats[] = {
     { "b6x2g6x2r6x2", DRM_FORMAT_RGB888, 24 },
 };
 
-/*
- * Wrapper structure: extends mipi_dbi_dev with TE (Tearing Effect) pin fields.
- * dbidev must be the first member so container_of can cast it safely.
- */
+/* dbidev must be the first member so container_of can cast it safely. */
 struct panel_mipi_dbi_device {
     struct mipi_dbi_dev dbidev;
 
-    struct gpio_desc *te;		/* Optional TE pin */
-    int te_irq;			/* IRQ number for TE */
-    struct completion te_completion;/* Used to wait for the TE IRQ */
+    /*
+     * TE support is intentionally disabled for now and may be enabled later.
+     * struct gpio_desc *te;
+     * int te_irq;
+     * struct completion te_completion;
+     */
+    struct mutex display_lock;		/* Serialize reset and display transfers */
 };
 
 static inline struct panel_mipi_dbi_device *
@@ -258,6 +264,84 @@ static void panel_mipi_dbi_commands_execute(struct mipi_dbi *dbi,
     }
 }
 
+static int panel_mipi_dbi_reinitialize(struct panel_mipi_dbi_device *panel)
+{
+    struct mipi_dbi_dev *dbidev = &panel->dbidev;
+    struct mipi_dbi *dbi = &dbidev->dbi;
+    int ret;
+
+    /* Balance the temporary regulator references after initialization. */
+    ret = mipi_dbi_poweron_reset(dbidev);
+    if (ret)
+        return ret;
+
+    panel_mipi_dbi_commands_execute(dbi, dbidev->driver_private);
+
+    /* TE support is intentionally disabled; re-enable this with TE support. */
+    /*
+    if (panel->te)
+        mipi_dbi_command(dbi, MIPI_DCS_SET_TEAR_ON,
+                 MIPI_DCS_TEAR_MODE_VBLANK);
+    */
+
+    if (dbidev->regulator)
+        regulator_disable(dbidev->regulator);
+    if (dbidev->io_regulator)
+        regulator_disable(dbidev->io_regulator);
+
+    return 0;
+}
+
+static ssize_t panel_mipi_dbi_reset_store(struct device *dev,
+                      struct device_attribute *attr,
+                      const char *buf, size_t count)
+{
+    struct spi_device *spi = to_spi_device(dev);
+    struct drm_device *drm = spi_get_drvdata(spi);
+    struct panel_mipi_dbi_device *panel;
+    unsigned int value;
+    int idx, ret;
+
+    ret = kstrtouint(buf, 0, &value);
+    if (ret)
+        return ret;
+
+    if (value != 1)
+        return -EINVAL;
+
+    if (!drm)
+        return -ENODEV;
+
+    panel = to_panel_mipi_dbi_device(drm_to_mipi_dbi_dev(drm));
+
+    if (!drm_dev_enter(drm, &idx))
+        return -ENODEV;
+
+    mutex_lock(&panel->display_lock);
+    ret = panel_mipi_dbi_reinitialize(panel);
+    mutex_unlock(&panel->display_lock);
+
+    drm_dev_exit(idx);
+
+    return ret ? ret : count;
+}
+
+static DEVICE_ATTR(reset, 0200, NULL, panel_mipi_dbi_reset_store);
+
+static struct attribute *panel_mipi_dbi_attrs[] = {
+    &dev_attr_reset.attr,
+    NULL,
+};
+
+static const struct attribute_group panel_mipi_dbi_attr_group = {
+    .attrs = panel_mipi_dbi_attrs,
+};
+
+/*
+ * TE support is intentionally disabled for now. Keep the handler and wait
+ * logic here for possible later re-enablement when TE timing is verified.
+ */
+#if 0
 /* TE interrupt handler: wake waiters when a TE signal arrives */
 static irqreturn_t panel_mipi_dbi_te_isr(int irq, void *data)
 {
@@ -286,6 +370,7 @@ static void panel_mipi_dbi_wait_for_te(struct panel_mipi_dbi_device *panel)
 
     disable_irq(panel->te_irq);
 }
+#endif
 
 static void panel_mipi_dbi_enable(struct drm_simple_display_pipe *pipe,
                   struct drm_crtc_state *crtc_state,
@@ -301,36 +386,52 @@ static void panel_mipi_dbi_enable(struct drm_simple_display_pipe *pipe,
 
     drm_dbg(pipe->crtc.dev, "\n");
 
+    mutex_lock(&panel->display_lock);
+
     ret = mipi_dbi_poweron_conditional_reset(dbidev);
     if (ret < 0)
         goto out_exit;
     if (!ret)
         panel_mipi_dbi_commands_execute(dbi, dbidev->driver_private);
 
-    /* If a TE pin is present, enable the panel TE output in V-blank mode */
+    /* TE support is intentionally disabled; re-enable this with TE support. */
+    /*
     if (panel->te)
         mipi_dbi_command(dbi, MIPI_DCS_SET_TEAR_ON,
                  MIPI_DCS_TEAR_MODE_VBLANK);
+    */
 
     mipi_dbi_enable_flush(dbidev, crtc_state, plane_state);
 out_exit:
+    mutex_unlock(&panel->display_lock);
     drm_dev_exit(idx);
 }
 
-/* Custom update callback: wait for TE before flushing to avoid tearing */
+/* Update callback remains locked to serialize normal transfers with reset. */
 static void panel_mipi_dbi_pipe_update(struct drm_simple_display_pipe *pipe,
                        struct drm_plane_state *old_state)
 {
     struct mipi_dbi_dev *dbidev = drm_to_mipi_dbi_dev(pipe->crtc.dev);
     struct panel_mipi_dbi_device *panel = to_panel_mipi_dbi_device(dbidev);
 
-    panel_mipi_dbi_wait_for_te(panel);
-
+    mutex_lock(&panel->display_lock);
     mipi_dbi_pipe_update(pipe, old_state);
+    mutex_unlock(&panel->display_lock);
+}
+
+static void panel_mipi_dbi_disable(struct drm_simple_display_pipe *pipe)
+{
+    struct mipi_dbi_dev *dbidev = drm_to_mipi_dbi_dev(pipe->crtc.dev);
+    struct panel_mipi_dbi_device *panel = to_panel_mipi_dbi_device(dbidev);
+
+    mutex_lock(&panel->display_lock);
+    mipi_dbi_pipe_disable(pipe);
+    mutex_unlock(&panel->display_lock);
 }
 
 static const struct drm_simple_display_pipe_funcs panel_mipi_dbi_pipe_funcs = {
     DRM_MIPI_DBI_SIMPLE_DISPLAY_PIPE_FUNCS(panel_mipi_dbi_enable),
+    .disable = panel_mipi_dbi_disable,
     .update = panel_mipi_dbi_pipe_update,
 };
 
@@ -409,6 +510,7 @@ static int panel_mipi_dbi_spi_probe(struct spi_device *spi)
     dbidev = &panel->dbidev;
     dbi = &dbidev->dbi;
     drm = &dbidev->drm;
+    mutex_init(&panel->display_lock);
 
     ret = panel_mipi_dbi_get_mode(dbidev, &mode);
     if (ret)
@@ -444,6 +546,11 @@ static int panel_mipi_dbi_spi_probe(struct spi_device *spi)
     if (device_property_present(dev, "write-only"))
         dbi->read_commands = NULL;
 
+    /*
+     * TE support is intentionally disabled for now. Keep GPIO and IRQ setup
+     * commented out so it can be enabled later after TE timing is verified.
+     */
+#if 0
     /* Get the optional TE pin and request its IRQ */
     panel->te = devm_gpiod_get_optional(dev, "te", GPIOD_IN);
     if (IS_ERR(panel->te))
@@ -467,6 +574,7 @@ static int panel_mipi_dbi_spi_probe(struct spi_device *spi)
         if (ret)
             return dev_err_probe(dev, ret, "Failed to request TE irq\n");
     }
+#endif
 
     dbidev->driver_private = panel_mipi_dbi_commands_from_fw(dev);
     if (IS_ERR(dbidev->driver_private))
@@ -490,6 +598,13 @@ static int panel_mipi_dbi_spi_probe(struct spi_device *spi)
         return ret;
 
     spi_set_drvdata(spi, drm);
+
+    ret = devm_device_add_group(dev, &panel_mipi_dbi_attr_group);
+    if (ret) {
+        drm_dev_unplug(drm);
+        drm_atomic_helper_shutdown(drm);
+        return ret;
+    }
 
     if (bpp == 16)
         drm_client_setup_with_fourcc(drm, DRM_FORMAT_RGB565);
@@ -538,6 +653,7 @@ MODULE_DEVICE_TABLE(of, panel_mipi_dbi_spi_of_match);
 static const struct spi_device_id panel_mipi_dbi_spi_id[] = {
     { "panel-mipi-dbi-spi", 0 },
     { "panel-mipi-dbi-m5stack", 0 },
+    { "st7789v_lcd", 0 },
     { },
 };
 MODULE_DEVICE_TABLE(spi, panel_mipi_dbi_spi_id);

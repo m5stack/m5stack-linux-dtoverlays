@@ -12,6 +12,7 @@ ARCH = arm64
 endif
 Target_ko := tca8418_keypad_m5stack
 Target_dts := tca8418_m5stack
+RULES := 99-cardputer-keyboard.rules 99-cardputerq-keyboard.rules
 obj-m += $(Target_ko).o
 
 all: $(Target_ko).ko $(Target_dts).dtbo
@@ -32,7 +33,7 @@ install: all
 	cp $(Target_ko).ko $(EXTRADIR)
 	mkdir -p $(ROOTFSPATH)/usr/share/keymaps/
 	cp tca8418_keypad_m5stack_keymap.map $(ROOTFSPATH)/usr/share/keymaps/
-	cp 99-cardputer-zero-keyboard.rules $(ROOTFSPATH)/etc/udev/rules.d/
+	cp $(RULES) $(ROOTFSPATH)/etc/udev/rules.d/
 	if [ "$(KERNELDIR)" = "/lib/modules/$(shell uname -r)/build" ]; then depmod -a ; fi
 	if [ -f $(Target_dts).dtbo ]; then cp $(Target_dts).dtbo /boot/firmware/overlays/; fi
 

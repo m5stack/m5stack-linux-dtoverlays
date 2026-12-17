@@ -121,6 +121,7 @@
 
 #define BQ27220_MAC_SEALED		0x0030
 #define BQ27220_MAC_BAT_INSERT		0x000d
+#define BQ27220_MAC_RESET		0x0041
 #define BQ27220_MAC_ENTER_CFG_UPDATE	0x0090
 #define BQ27220_MAC_EXIT_CFG_REINIT	0x0091
 #define BQ27220_MAC_FULL_ACCESS		0xffff
@@ -1931,8 +1932,8 @@ static int bq27220_battery_update_dm_reg(struct bq27xxx_device_info *di,
  * A write needs unseal + CONFIG UPDATE and takes a few seconds, so call it
  * once at boot instead of periodically.
  *
- * NOTE: bq27xxx_fcc is disabled (see #if 0 below); the raw FCC is not
- * exposed to userspace.
+ * NOTE: bq27xxx_fcc is currently disabled (see #if 0 below); the raw FCC is
+ * no longer exposed to userspace.
  */
 #if BQ27220_FCC_INIT_USE_RECOMMENDED > 0
 static int bq27220_fcc_design_mah(struct bq27xxx_device_info *di)
@@ -2697,6 +2698,38 @@ static int bq27220_battery_nah_to_mah(struct bq27xxx_device_info *di,
 	return (int)capacity_mah;
 }
 
+static void bq27220_battery_clear_stuck_fcc(struct bq27xxx_device_info *di)
+{
+	int fcc = bq27xxx_read(di, BQ27XXX_REG_FCC, false);
+	int rc = bq27xxx_read(di, BQ27XXX_REG_RC, false);
+
+	if (fcc <= 32767 && rc <= 32767)
+		return;
+
+	dev_warn(di->dev, "bq27220 FCC 0x%04x RC 0x%04x invalid, resetting gauge\n",
+		 fcc, rc);
+
+	if (bq27xxx_battery_unseal(di) < 0)
+		goto out_seal;
+
+	BQ27XXX_MSLEEP(50);
+
+	if (bq27220_battery_mac_cmd(di, BQ27220_MAC_RESET) < 0)
+		goto out_seal;
+
+	BQ27XXX_MSLEEP(2000);
+
+	fcc = bq27xxx_read(di, BQ27XXX_REG_FCC, false);
+	rc = bq27xxx_read(di, BQ27XXX_REG_RC, false);
+
+	if (fcc > 32767 || rc > 32767)
+		dev_err(di->dev, "bq27220 FCC 0x%04x RC 0x%04x still invalid after reset\n",
+			fcc, rc);
+
+out_seal:
+	bq27xxx_battery_seal(di);
+}
+
 static int bq27220_battery_read_design_dt(struct bq27xxx_device_info *di,
 					bool force, bool *found)
 {
@@ -2711,6 +2744,7 @@ static int bq27220_battery_read_design_dt(struct bq27xxx_device_info *di,
 						      "ti,use-external-ntc");
 
 	*found = false;
+	bq27220_battery_clear_stuck_fcc(di);
 
 	if (!device_property_read_u64(di->dev,
 				      "ti,design-capacity-nanoamp-hours",
@@ -3808,7 +3842,7 @@ int bq27xxx_battery_setup(struct bq27xxx_device_info *di)
 			return dev_err_probe(di->dev, ret,
 					     "failed to create bq27xxx_mac\n");
 
-		/* bq27xxx_fcc is disabled: do not expose the raw FCC. */
+		/* bq27xxx_fcc is disabled for now: do not expose the raw FCC. */
 #if 0
 		ret = device_create_file(di->dev, &dev_attr_bq27xxx_fcc);
 		if (ret) {
@@ -3821,6 +3855,7 @@ int bq27xxx_battery_setup(struct bq27xxx_device_info *di)
 		ret = device_create_file(&di->bat->dev,
 					 &dev_attr_current_instant);
 		if (ret) {
+			/* device_remove_file(di->dev, &dev_attr_bq27xxx_fcc); */
 			device_remove_file(di->dev, &dev_attr_bq27xxx_mac);
 			return dev_err_probe(di->dev, ret,
 					     "failed to create current_instant\n");
@@ -3831,6 +3866,7 @@ int bq27xxx_battery_setup(struct bq27xxx_device_info *di)
 		if (ret) {
 			device_remove_file(&di->bat->dev,
 					   &dev_attr_current_instant);
+			/* device_remove_file(di->dev, &dev_attr_bq27xxx_fcc); */
 			device_remove_file(di->dev, &dev_attr_bq27xxx_mac);
 			return dev_err_probe(di->dev, ret,
 					     "failed to create voltage_instant\n");
@@ -3843,7 +3879,7 @@ int bq27xxx_battery_setup(struct bq27xxx_device_info *di)
 	list_add(&di->list, &bq27xxx_battery_devices);
 	mutex_unlock(&bq27xxx_list_lock);
 
-	/* Publish reset only after setup so teardown can drain all work. */
+	/* Publish reset only after setup; teardown can now drain all work. */
 	if (di->opts & BQ27XXX_O_BQ27220) {
 		ret = device_create_file(di->dev, &dev_attr_bq27xxx_reset);
 		if (ret) {
@@ -3870,6 +3906,7 @@ void bq27xxx_battery_teardown(struct bq27xxx_device_info *di)
 
 		device_remove_file(&di->bat->dev, &dev_attr_voltage_instant);
 		device_remove_file(&di->bat->dev, &dev_attr_current_instant);
+		/* device_remove_file(di->dev, &dev_attr_bq27xxx_fcc); */
 		device_remove_file(di->dev, &dev_attr_bq27xxx_mac);
 	}
 

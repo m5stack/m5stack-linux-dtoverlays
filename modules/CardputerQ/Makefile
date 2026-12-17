@@ -43,6 +43,7 @@ DTS_PREPROC := $(DTS_TARGETS:.dtbo=$(DTS_PREPROC_EXT))
 # the cpp intermediate, and any "<target>.tmp" scratch files.
 DTS_GENERATED := $(DTS_TARGETS) $(DTS_PREPROC) $(addsuffix .tmp,$(DTS_TARGETS))
 RULES := 99-cardputerq-keyboard.rules
+LCD_RULES := 99-cardputerq-lcd.rules
 TCA8418_DIR ?= ../tca8418-1.0
 
 # A complete DTB is intentionally installed only through install-dtb. The
@@ -93,7 +94,8 @@ install-dtbs: dtbs
 	for dtbo in $(DTS_TARGETS); do install -m 0644 "$$dtbo" "$(OVERLAYDIR)/"; done
 
 install-rules:
-	install -D -m 0644 "$(RULES)" "$(ROOTFSPATH)/etc/udev/rules.d/$(RULES)"
+	install -D -m 0644 "$(TCA8418_DIR)/$(RULES)" "$(ROOTFSPATH)/etc/udev/rules.d/$(RULES)"
+	install -D -m 0644 "$(LCD_RULES)" "$(ROOTFSPATH)/etc/udev/rules.d/$(LCD_RULES)"
 
 UAPI_INSTALL_DIR ?= $(ROOTFSPATH)/usr/include/linux
 install-uapi:
@@ -113,8 +115,8 @@ install-tca8418:
 		"$(ROOTFSPATH)$(EXTRADIR)/"
 	install -D -m 0644 "$(TCA8418_DIR)/tca8418_keypad_m5stack_keymap.map" \
 		"$(ROOTFSPATH)/usr/share/keymaps/tca8418_keypad_m5stack_keymap.map"
-	install -D -m 0644 "$(TCA8418_DIR)/99-cardputer-zero-keyboard.rules" \
-		"$(ROOTFSPATH)/etc/udev/rules.d/99-cardputer-zero-keyboard.rules"
+	install -D -m 0644 "$(TCA8418_DIR)/99-cardputer-keyboard.rules" \
+		"$(ROOTFSPATH)/etc/udev/rules.d/99-cardputer-keyboard.rules"
 	install -d "$(OVERLAYDIR)"
 	install -m 0644 "$(TCA8418_DIR)/tca8418_m5stack.dtbo" "$(OVERLAYDIR)/"
 

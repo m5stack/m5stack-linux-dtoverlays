@@ -171,6 +171,10 @@ struct m5ioe1_priv {
 #endif
 };
 
+struct m5ioe1_iio_priv {
+    struct m5ioe1_priv *parent;
+};
+
 /* ============================================================================
  * Regmap configuration
  * ============================================================================ */
@@ -719,7 +723,6 @@ static int m5ioe1_adc_read_raw(struct m5ioe1_priv *m5ioe1,
         }
 
         *val = val_l | (val_h << 8);
-        m5ioe1->vref_mv = *val;
 
     } else {
         if (channel < M5IOE1_ADC_CHANNEL_1 ||
@@ -789,7 +792,8 @@ static int m5ioe1_iio_read_raw(struct iio_dev *indio_dev,
                    struct iio_chan_spec const *chan,
                    int *val, int *val2, long mask)
 {
-    struct m5ioe1_priv *m5ioe1 = iio_priv(indio_dev);
+    struct m5ioe1_iio_priv *iio = iio_priv(indio_dev);
+    struct m5ioe1_priv *m5ioe1 = iio->parent;
     int ret;
 
     switch (mask) {
@@ -830,29 +834,37 @@ static const struct iio_info m5ioe1_iio_info = {
     .datasheet_name = _name,			\
 }
 
+#define M5IOE1_VREF_CHANNEL(_idx, _name) {		\
+    .type = IIO_VOLTAGE,				\
+    .indexed = 1,					\
+    .channel = _idx,				\
+    .info_mask_separate = BIT(IIO_CHAN_INFO_RAW),	\
+    .datasheet_name = _name,			\
+}
+
 static const struct iio_chan_spec m5ioe1_iio_channels[] = {
     M5IOE1_ADC_CHANNEL(M5IOE1_ADC_CHANNEL_1, IIO_VOLTAGE, "ADC1_IO2"),
     M5IOE1_ADC_CHANNEL(M5IOE1_ADC_CHANNEL_2, IIO_VOLTAGE, "ADC2_IO4"),
     M5IOE1_ADC_CHANNEL(M5IOE1_ADC_CHANNEL_3, IIO_VOLTAGE, "ADC3_IO5"),
     M5IOE1_ADC_CHANNEL(M5IOE1_ADC_CHANNEL_4, IIO_VOLTAGE, "ADC4_IO7"),
     M5IOE1_ADC_CHANNEL(M5IOE1_ADC_CHANNEL_TEMP, IIO_TEMP, "TEMP"),
-    M5IOE1_ADC_CHANNEL(M5IOE1_ADC_CHANNEL_VREF, IIO_VOLTAGE, "VREF"),
+    M5IOE1_VREF_CHANNEL(M5IOE1_ADC_CHANNEL_VREF, "VREF"),
 };
 
 static int m5ioe1_adc_setup(struct m5ioe1_priv *m5ioe1)
 {
     struct device *dev = &m5ioe1->i2c->dev;
     struct iio_dev *indio_dev;
-    struct m5ioe1_priv *priv;
+    struct m5ioe1_iio_priv *iio;
     int ret;
     unsigned int vref_l, vref_h;
 
-    indio_dev = devm_iio_device_alloc(dev, sizeof(*priv));
+    indio_dev = devm_iio_device_alloc(dev, sizeof(*iio));
     if (!indio_dev)
         return -ENOMEM;
 
-    priv = iio_priv(indio_dev);
-    *priv = *m5ioe1;
+    iio = iio_priv(indio_dev);
+    iio->parent = m5ioe1;
 
     indio_dev->name = m5ioe1->i2c->name;
     indio_dev->modes = INDIO_DIRECT_MODE;
