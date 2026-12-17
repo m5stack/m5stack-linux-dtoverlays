@@ -3357,13 +3357,13 @@ static void bq27xxx_battery_update_unlocked(struct bq27xxx_device_info *di)
 		mod_delayed_work(system_percpu_wq, &di->work, poll_interval * HZ);
 }
 
-void bq27xxx_battery_update(struct bq27xxx_device_info *di)
+void m5_bq27xxx_battery_update(struct bq27xxx_device_info *di)
 {
 	mutex_lock(&di->lock);
 	bq27xxx_battery_update_unlocked(di);
 	mutex_unlock(&di->lock);
 }
-EXPORT_SYMBOL_GPL(bq27xxx_battery_update);
+EXPORT_SYMBOL_GPL(m5_bq27xxx_battery_update);
 
 static void bq27xxx_battery_poll(struct work_struct *work)
 {
@@ -3371,7 +3371,7 @@ static void bq27xxx_battery_poll(struct work_struct *work)
 			container_of(work, struct bq27xxx_device_info,
 				     work.work);
 
-	bq27xxx_battery_update(di);
+	m5_bq27xxx_battery_update(di);
 }
 
 static void bq27220_battery_reset_work(struct work_struct *work)
@@ -3789,7 +3789,7 @@ static void bq27xxx_battery_read_dt(struct bq27xxx_device_info *di)
 	di->rs_mohm = rs_mohm;
 }
 
-int bq27xxx_battery_setup(struct bq27xxx_device_info *di)
+int m5_bq27xxx_battery_setup(struct bq27xxx_device_info *di)
 {
 	struct power_supply_desc *psy_desc;
 	struct power_supply_config psy_cfg = {
@@ -3873,7 +3873,7 @@ int bq27xxx_battery_setup(struct bq27xxx_device_info *di)
 		}
 	}
 
-	bq27xxx_battery_update(di);
+	m5_bq27xxx_battery_update(di);
 
 	mutex_lock(&bq27xxx_list_lock);
 	list_add(&di->list, &bq27xxx_battery_devices);
@@ -3883,7 +3883,7 @@ int bq27xxx_battery_setup(struct bq27xxx_device_info *di)
 	if (di->opts & BQ27XXX_O_BQ27220) {
 		ret = device_create_file(di->dev, &dev_attr_bq27xxx_reset);
 		if (ret) {
-			bq27xxx_battery_teardown(di);
+			m5_bq27xxx_battery_teardown(di);
 			return dev_err_probe(di->dev, ret,
 					     "failed to create bq27xxx_reset\n");
 		}
@@ -3891,9 +3891,9 @@ int bq27xxx_battery_setup(struct bq27xxx_device_info *di)
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(bq27xxx_battery_setup);
+EXPORT_SYMBOL_GPL(m5_bq27xxx_battery_setup);
 
-void bq27xxx_battery_teardown(struct bq27xxx_device_info *di)
+void m5_bq27xxx_battery_teardown(struct bq27xxx_device_info *di)
 {
 	unsigned long flags;
 
@@ -3921,7 +3921,7 @@ void bq27xxx_battery_teardown(struct bq27xxx_device_info *di)
 
 	cancel_delayed_work_sync(&di->work);
 }
-EXPORT_SYMBOL_GPL(bq27xxx_battery_teardown);
+EXPORT_SYMBOL_GPL(m5_bq27xxx_battery_teardown);
 
 #ifdef CONFIG_PM_SLEEP
 static int bq27xxx_battery_suspend(struct device *dev)
@@ -3954,10 +3954,10 @@ static int bq27xxx_battery_resume(struct device *dev)
 }
 #endif /* CONFIG_PM_SLEEP */
 
-SIMPLE_DEV_PM_OPS(bq27xxx_battery_battery_pm_ops,
+SIMPLE_DEV_PM_OPS(m5_bq27xxx_battery_pm_ops,
 		  bq27xxx_battery_suspend, bq27xxx_battery_resume);
-EXPORT_SYMBOL_GPL(bq27xxx_battery_battery_pm_ops);
+EXPORT_SYMBOL_GPL(m5_bq27xxx_battery_pm_ops);
 
 MODULE_AUTHOR("Rodolfo Giometti <giometti@linux.it>");
-MODULE_DESCRIPTION("BQ27xxx battery monitor driver");
+MODULE_DESCRIPTION("M5Stack BQ27xxx battery monitor driver");
 MODULE_LICENSE("GPL");

@@ -347,7 +347,10 @@
                         };
 
                         battery: bq27220@55 {
-                            compatible = "ti,bq27220";
+                            /* Use the M5Stack out-of-tree BQ27xxx driver instead of
+                             * the kernel's built-in ti,bq27220 driver.  The suffix
+                             * keeps the built-in driver's i2c_device_id from matching. */
+                            compatible = "m5stack,bq27220-m5";
                             reg = <0x55>;
                             ti,resistor-sense-mohm = <10>;
                             ti,design-voltage-microvolt = <3700000>;

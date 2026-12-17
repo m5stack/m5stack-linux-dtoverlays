@@ -21,7 +21,7 @@ static irqreturn_t bq27xxx_battery_irq_handler_thread(int irq, void *data)
 {
 	struct bq27xxx_device_info *di = data;
 
-	bq27xxx_battery_update(di);
+	m5_bq27xxx_battery_update(di);
 
 	return IRQ_HANDLED;
 }
@@ -211,7 +211,7 @@ static int bq27xxx_battery_i2c_probe(struct i2c_client *client)
 	di->bus.read_bulk = bq27xxx_battery_i2c_bulk_read;
 	di->bus.write_bulk = bq27xxx_battery_i2c_bulk_write;
 
-	ret = bq27xxx_battery_setup(di);
+	ret = m5_bq27xxx_battery_setup(di);
 	if (ret)
 		return ret;
 
@@ -227,7 +227,7 @@ static int bq27xxx_battery_i2c_probe(struct i2c_client *client)
 			dev_err(&client->dev,
 				"Unable to register IRQ %d error %d\n",
 				client->irq, ret);
-			bq27xxx_battery_teardown(di);
+			m5_bq27xxx_battery_teardown(di);
 			return ret;
 		}
 	}
@@ -242,13 +242,14 @@ static void bq27xxx_battery_i2c_remove(struct i2c_client *client)
 	if (client->irq)
 		free_irq(client->irq, di);
 
-	bq27xxx_battery_teardown(di);
+	m5_bq27xxx_battery_teardown(di);
 }
 
 static const struct i2c_device_id bq27xxx_i2c_id_table[] = {
 	{ "bq27200", BQ27000 },
 	{ "bq27210", BQ27010 },
 	{ "bq27220", BQ27220 },
+	{ "bq27220-m5", BQ27220 },
 	{ "bq27500", BQ2750X },
 	{ "bq27510", BQ2751X },
 	{ "bq27520", BQ2752X },
@@ -286,6 +287,9 @@ MODULE_DEVICE_TABLE(i2c, bq27xxx_i2c_id_table);
 static const struct of_device_id bq27xxx_battery_i2c_of_match_table[] = {
 	{ .compatible = "ti,bq27200" },
 	{ .compatible = "ti,bq27210" },
+	/* M5Stack out-of-tree driver; the suffix keeps the built-in driver's
+	 * i2c_device_id (bq27220) from claiming the device. */
+	{ .compatible = "m5stack,bq27220-m5", .data = (void *)(kernel_ulong_t)BQ27220 },
 	{ .compatible = "ti,bq27220", .data = (void *)(kernel_ulong_t)BQ27220 },
 	{ .compatible = "ti,bq27500" },
 	{ .compatible = "ti,bq27510" },
@@ -323,9 +327,9 @@ MODULE_DEVICE_TABLE(of, bq27xxx_battery_i2c_of_match_table);
 
 static struct i2c_driver bq27xxx_battery_i2c_driver = {
 	.driver = {
-		.name = "bq27xxx-battery",
+		.name = "m5-bq27xxx-battery",
 		.of_match_table = of_match_ptr(bq27xxx_battery_i2c_of_match_table),
-		.pm = &bq27xxx_battery_battery_pm_ops,
+		.pm = &m5_bq27xxx_battery_pm_ops,
 	},
 	.probe = bq27xxx_battery_i2c_probe,
 	.remove = bq27xxx_battery_i2c_remove,
@@ -334,5 +338,5 @@ static struct i2c_driver bq27xxx_battery_i2c_driver = {
 module_i2c_driver(bq27xxx_battery_i2c_driver);
 
 MODULE_AUTHOR("Andrew F. Davis <afd@ti.com>");
-MODULE_DESCRIPTION("BQ27xxx battery monitor i2c driver");
+MODULE_DESCRIPTION("M5Stack BQ27xxx battery monitor i2c driver");
 MODULE_LICENSE("GPL");

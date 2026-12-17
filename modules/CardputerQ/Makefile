@@ -16,6 +16,12 @@ KERNEL_OUT ?=
 EXTRADIR ?= /lib/modules/$(shell uname -r)/extra/m5io
 ROOTFSPATH ?=
 OVERLAYDIR ?= $(ROOTFSPATH)/boot/firmware/overlays
+KVER ?= $(shell uname -r)
+JD9852A_DIR ?= ../jd9852a
+BQ27220_DIR ?= ../bq27220-1.0
+IMU_DIR ?= ../imu-1.0
+M5PMIC_DIR ?= ../m5pmic
+AUDIO_DIR ?= audio
 ARCH ?= $(shell uname -m)
 ifeq ($(ARCH),aarch64)
 ARCH = arm64
@@ -56,8 +62,10 @@ KERNEL_ARGS := $(if $(KERNEL_OUT),O=$(KERNEL_OUT)) M=$(CURDIR) \
 	ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) \
 	KBUILD_MODPOST_WARN=$(KBUILD_MODPOST_WARN)
 
-.PHONY: all module modules dtbs install install-module install-dtbs \
-	install-rules install-uapi install-dtb install-tca8418 clean clean-dtbs help check-kernel
+.PHONY: all module modules dtbs install install-drivers install-module install-dtbs \
+	install-rules install-uapi install-dtb install-tca8418 \
+	install-jd9852a install-bq27220 install-imu install-m5pmic install-audio \
+	clean clean-dtbs help check-kernel
 
 all: module dtbs
 
@@ -120,6 +128,72 @@ install-tca8418:
 	install -d "$(OVERLAYDIR)"
 	install -m 0644 "$(TCA8418_DIR)/tca8418_m5stack.dtbo" "$(OVERLAYDIR)/"
 
+install-jd9852a:
+	@test -d "$(JD9852A_DIR)" || { \
+		echo "JD9852A module directory not found: $(JD9852A_DIR)" >&2; \
+		exit 1; \
+	}
+	$(MAKE) -C "$(JD9852A_DIR)" install \
+		KERNELDIR="$(KERNEL_BUILD_DIR)" ARCH="$(ARCH)" CROSS_COMPILE="$(CROSS_COMPILE)" \
+		EXTRADIR="$(EXTRADIR)" ROOTFSPATH="$(ROOTFSPATH)"
+
+install-bq27220:
+	@test -d "$(BQ27220_DIR)" || { \
+		echo "BQ27220 module directory not found: $(BQ27220_DIR)" >&2; \
+		exit 1; \
+	}
+	$(MAKE) -C "$(BQ27220_DIR)" all \
+		KERNELDIR="$(KERNEL_BUILD_DIR)" ARCH="$(ARCH)" CROSS_COMPILE="$(CROSS_COMPILE)"
+	install -d "$(ROOTFSPATH)$(EXTRADIR)"
+	install -m 0644 "$(BQ27220_DIR)/m5_bq27xxx_battery.ko" \
+		"$(BQ27220_DIR)/m5_bq27xxx_battery_i2c.ko" "$(ROOTFSPATH)$(EXTRADIR)/"
+
+install-imu:
+	@test -d "$(IMU_DIR)" || { \
+		echo "IMU module directory not found: $(IMU_DIR)" >&2; \
+		exit 1; \
+	}
+	$(MAKE) -C "$(IMU_DIR)" bmi270 magnetometer \
+		KERNELDIR="$(KERNEL_BUILD_DIR)" ARCH="$(ARCH)" CROSS_COMPILE="$(CROSS_COMPILE)"
+	install -d "$(ROOTFSPATH)$(EXTRADIR)"
+	install -m 0644 "$(IMU_DIR)"/*.ko "$(ROOTFSPATH)$(EXTRADIR)/"
+	install -D -m 0644 "$(IMU_DIR)/bmi270-init-data.fw" \
+		"$(ROOTFSPATH)/lib/firmware/bmi270-init-data.fw"
+
+install-m5pmic:
+	@test -d "$(M5PMIC_DIR)" || { \
+		echo "M5PMIC module directory not found: $(M5PMIC_DIR)" >&2; \
+		exit 1; \
+	}
+	$(MAKE) -C "$(M5PMIC_DIR)" install \
+		KERNELDIR="$(KERNELDIR)" KERNEL_OUT="$(KERNEL_OUT)" \
+		ARCH="$(ARCH)" CROSS_COMPILE="$(CROSS_COMPILE)" \
+		EXTRADIR="$(EXTRADIR)" ROOTFSPATH="$(ROOTFSPATH)"
+
+install-audio:
+	@test -d "$(AUDIO_DIR)/kernel" || { \
+		echo "Audio kernel directory not found: $(AUDIO_DIR)/kernel" >&2; \
+		exit 1; \
+	}
+	$(MAKE) -C "$(AUDIO_DIR)/kernel" install \
+		KERNELDIR="$(KERNELDIR)" KERNEL_OUT="$(KERNEL_OUT)" \
+		KVER="$(KVER)" ARCH="$(ARCH)" CROSS_COMPILE="$(CROSS_COMPILE)" \
+		ROOTFSPATH="$(ROOTFSPATH)"
+	install -D -m 0644 "$(AUDIO_DIR)/ucm/Arduino-Imola-1.0.conf" \
+		"$(ROOTFSPATH)/usr/share/alsa/ucm2/conf.d/qcm2290/Arduino-Imola-1.0.conf"
+	install -D -m 0644 "$(AUDIO_DIR)/ucm/Arduino-Imola-HiFi.conf" \
+		"$(ROOTFSPATH)/usr/share/alsa/ucm2/Qualcomm/qcm2290/Arduino-Imola-HiFi.conf"
+	install -D -m 0644 "$(AUDIO_DIR)/system/50-cpq-s16.conf" \
+		"$(ROOTFSPATH)/etc/wireplumber/wireplumber.conf.d/50-cpq-s16.conf"
+	install -D -m 0755 "$(AUDIO_DIR)/system/cpq-audio-gpio.sh" \
+		"$(ROOTFSPATH)/usr/local/bin/cpq-audio-gpio.sh"
+	install -D -m 0644 "$(AUDIO_DIR)/system/cpq-audio-gpio.service" \
+		"$(ROOTFSPATH)/etc/systemd/system/cpq-audio-gpio.service"
+	@if [ -z "$(ROOTFSPATH)" ]; then \
+		systemctl daemon-reload; \
+		systemctl enable cpq-audio-gpio.service; \
+	fi
+
 # Install a prebuilt, already merged DTB only when both paths are supplied:
 # make install-dtb DTB=merged.dtb DTB_INSTALL_PATH=/boot/efi/dtb/qcom/board.dtb
 install-dtb:
@@ -127,7 +201,12 @@ install-dtb:
 	@test -n "$(DTB_INSTALL_PATH)" || { echo "Set DTB_INSTALL_PATH=/boot/efi/dtb/qcom/board.dtb" >&2; exit 1; }
 	install -D -m 0644 "$(DTB)" "$(ROOTFSPATH)$(DTB_INSTALL_PATH)"
 
-install: all install-module install-dtbs install-rules install-uapi install-tca8418
+install-drivers: install-module install-tca8418 install-jd9852a install-bq27220 \
+	install-imu install-m5pmic install-audio
+
+install: all install-drivers install-dtbs install-rules install-uapi
+	@if [ "$(KERNELDIR)" = "/lib/modules/$(shell uname -r)/build" ] && \
+		[ -z "$(ROOTFSPATH)" ]; then depmod -a; fi
 
 clean:
 	@if [ -f "$(KERNELDIR)/Makefile" ]; then \
@@ -143,8 +222,13 @@ help:
 	@echo "  all             Build modules and DT overlays"
 	@echo "  module          Build M5IO-HUB kernel modules"
 	@echo "  dtbs            Build all DT overlays"
-	@echo "  install         Install modules, overlays and udev rules"
+	@echo "  install         Install all CardputerQ drivers, overlays and udev rules"
 	@echo "  install-tca8418 Install the sibling TCA8418 keyboard module"
+	@echo "  install-jd9852a Install the JD9852 DSI panel driver"
+	@echo "  install-bq27220 Install the M5Stack BQ27220 driver (coexists with built-in)"
+	@echo "  install-imu     Install the BMI270/BMM350 IMU drivers and firmware"
+	@echo "  install-m5pmic  Install the M5PM1 PMIC driver"
+	@echo "  install-audio   Install audio drivers + UCM/WirePlumber/GPIO service"
 	@echo "  install-dtb     Install a supplied, already merged complete DTB"
 	@echo "  install-uapi    Install the userspace OTA ioctl header"
 	@echo "  clean           Remove generated files"
@@ -157,3 +241,4 @@ help:
 	@echo "  ROOTFSPATH=$(ROOTFSPATH)"
 	@echo "  EXTRADIR=$(EXTRADIR)"
 	@echo "  OVERLAYDIR=$(OVERLAYDIR)"
+	@echo "  KVER=$(KVER)"
