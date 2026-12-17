@@ -1,0 +1,126 @@
+/*
+ * SPDX-FileCopyrightText: 2026 M5Stack Technology CO LTD
+ *
+ * SPDX-License-Identifier: MIT
+ */
+/*
+ * CardputerZeroQ - "hotload" overlay for deployment (dtbocfg / configfs interface)
+ *
+ * Purpose: on devices running the factory firmware, switch SE0 (QUP0) from
+ * the stock DTB's I2C mode to bare SPI without rebooting and without replacing
+ * the DTB, so that /dev/spidev0.0 shows up. This lets spidev_iap_flash.py
+ * upgrade the STM32G070 APP through the IAP bootloader. Once the upgrade is
+ * done, install the normal DTB + boot entry and reboot into m5io-hub driver
+ * mode.
+ *
+ * Note: a .dtb is a complete device tree, whereas configfs overlays only accept
+ * plug-ins with fragment/target nodes. This file is the SPI-part overlay
+ * equivalent to qrb2210-arduino-imola-spidev.dtb on top of the stock DTB, and
+ * is built by scripts/cardputerq/build-hotload-dtbo.sh.
+ *
+ * Contents: only the SPI/I2C switch and spidev@0 are included; M5IO-HUB
+ * sub-devices, panel, camera and audio nodes are omitted. During the MCU
+ * upgrade those drivers are not installed yet, so hotloading them would only
+ * cause probe failures.
+ *
+ * Ordering note (important): an overlay changeset applies, within a single
+ * fragment, properties first and child nodes afterwards. Therefore the
+ * spidev@0 child node and the status of spi@4a80000 must live in two separate
+ * fragments: first add spidev@0, then enable spi@4a80000. That way, when the
+ * SPI controller probes, the child node is already in the live tree, and only
+ * then does the SPI core register the SPI device and let spidev bind to it.
+ * If status and the child node were put in the same fragment, the controller
+ * would probe first and the child node would be attached later, so the overlay
+ * would report success yet /dev/spidev0.0 would not exist.
+ */
+
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/gpio/gpio.h>
+
+/ {
+	/* Pinmux for HOST_READY (PB3 -> SoC TLMM GPIO28) and SE0 CS1 (GPIO82, the
+	 * SD card chip-select). Before gpioget can read HOST_READY, this pin must
+	 * first be switched to the gpio function. */
+	fragment@0 {
+		target = <&tlmm>;
+
+		__overlay__ {
+			spidev_iap_irq_default: spidev-iap-irq-default {
+				pins = "gpio28";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-up;
+				input-enable;
+				output-disable;
+			};
+
+			spidev_iap_cs1_default: spidev-iap-cs1-default {
+				pins = "gpio82";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-up;
+				output-high;
+			};
+		};
+	};
+
+#ifndef HOTLOAD_KEEP_SE0_I2C
+	/* On the stock DTB, QUP0 is i2c@4a80000. DevCfg has already configured
+	 * SE0 as SPI, so this I2C controller cannot probe anyway; disable it
+	 * explicitly so it does not fight with SPI over the same GENI SE. On the
+	 * few devices where the I2C controller is already claimed by another
+	 * driver, build the -keep-i2c variant to skip this step. */
+	fragment@1 {
+		target = <&i2c0>;
+
+		__overlay__ {
+			status = "disabled";
+		};
+	};
+#endif
+
+	/* Step 1: add only the properties and the spidev@0 child node, without
+	 * touching status. */
+	fragment@2 {
+		target = <&spi0>;
+
+		__overlay__ {
+			pinctrl-names = "default";
+			pinctrl-0 = <&qup_spi0_default>,
+				    <&spidev_iap_cs1_default>;
+			num-cs = <2>;
+			cs-gpios = <0>, <&tlmm 82 GPIO_ACTIVE_LOW>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			spidev@0 {
+				compatible = "rohm,dh2228fv";
+				reg = <0>;
+				spi-max-frequency = <20000000>;
+
+				/* CS timing aligned with the normal DTB; spidev does not
+				 * force it, but it keeps the controller configuration the
+				 * same as in spidev boot mode. */
+				spi-cs-setup-delay-ns = <50000>;
+				spi-cs-inactive-delay-ns = <100000>;
+
+				pinctrl-names = "default";
+				pinctrl-0 = <&spidev_iap_irq_default>;
+				status = "okay";
+			};
+		};
+	};
+
+	/* Step 2: enable spi@4a80000. This fragment comes after the child node,
+	 * so spidev@0 is already present in the live tree when the controller
+	 * probes. */
+	fragment@3 {
+		target = <&spi0>;
+
+		__overlay__ {
+			status = "okay";
+		};
+	};
+};

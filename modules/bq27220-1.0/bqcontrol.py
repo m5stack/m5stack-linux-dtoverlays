@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 M5Stack Technology CO LTD
+#
+# SPDX-License-Identifier: MIT
 """BQ27220 control/readout utility.
 
 Requires Linux i2c-dev and either smbus2 or python-smbus installed.
@@ -363,9 +366,9 @@ class BQ27220:
         if sec != SEC_SEALED:
             raise BQError(f"unsupported SEC state before unseal (OperationStatus=0x{status:04X})")
 
-        # Older examples use 0x0414/0x3672, while SLUUBD4A documents
-        # 0x8000/0x8000 as the ROM default. Try the former first for parts
-        # already configured from those examples, then the documented default.
+        # SLUUBD4A documents 0x8000/0x8000 as the ROM default, while some
+        # parts are configured with 0x0414/0x3672. Try 0x0414/0x3672 first,
+        # then the documented default.
         for key1, key2 in ((0x0414, 0x3672),
                            (TRM_UNSEAL_KEY, TRM_UNSEAL_KEY)):
             self.control(key1, wait=0.05)
@@ -427,8 +430,8 @@ class BQ27220:
             )
 
         # read_bytes() guarantees an exact-length result.  Reading from 0x40
-        # is the documented MACData() interface; a short-read fallback here
-        # was unreachable and could issue a second, unrelated MAC read.
+        # is the documented MACData() interface, so no short-read fallback is
+        # performed here (it would issue a second, unrelated MAC read).
         return self.read_bytes(CMD_MAC_DATA, length)
 
     def write_data_memory(self, address: int, payload: bytes, offset: int = 0) -> None:

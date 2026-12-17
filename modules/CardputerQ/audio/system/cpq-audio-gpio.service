@@ -1,0 +1,13 @@
+[Unit]
+Description=cpQ audio GPIO enables (MIC_EN/AU_1V8, AMP_EN)
+Documentation=file:///usr/local/bin/cpq-audio-gpio.sh
+After=local-fs.target
+Before=lightdm.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/cpq-audio-gpio.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

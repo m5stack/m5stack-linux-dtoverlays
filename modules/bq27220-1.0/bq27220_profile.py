@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
-"""BQ27220 完整参数清单 + 可直接执行的写入器。
+# SPDX-FileCopyrightText: 2026 M5Stack Technology CO LTD
+#
+# SPDX-License-Identifier: MIT
+"""BQ27220 complete parameter list and directly executable writer.
 
-地址全部取自 TRM SLUUBD4A **Table 3-2 的 RAM 段（0x91xx / 0x92xx）**。
-TRM 的两处写入示例（§6.1 p65 写 Design Capacity、§4.6 p51 写 Hibernate I）
-用的都是 RAM 段地址，因此本文件一律使用 RAM 段。
+All addresses come from the RAM section (0x91xx / 0x92xx) of TRM SLUUBD4A
+**Table 3-2**.  Both write examples in the TRM (§6.1 p65 for Design Capacity,
+§4.6 p51 for Hibernate I) use RAM-section addresses, so this file always uses
+RAM-section addresses.
 
-本文件和 bqcontrol.py 都使用活动 RAM 段地址（例如 Chg Inhibit Temp Low =
-0x91F5），不使用 Present OTP 镜像地址。
+Both this file and bqcontrol.py use the active RAM-section addresses (for
+example Chg Inhibit Temp Low = 0x91F5), not the Present OTP mirror addresses.
 
-用法（在 modules/bq27220-1.0/ 目录下执行）：
+Usage (run from the modules/bq27220-1.0/ directory):
 
-    python3 bq27220_profile.py                    # 打印 v5 的推荐值（默认，不写器件）
-    python3 bq27220_profile.py --profile v3       # 打印 v3 的值
-    python3 bq27220_profile.py --read             # 读回器件当前值
-    python3 bq27220_profile.py --write            # 写入（unseal -> full access -> CFGUPDATE -> 写 -> seal）
-    python3 bq27220_profile.py --write --seed-fcc # 新器件/首次配置：FCC 种成 min(1350, 设计容量)
-    python3 bq27220_profile.py --write --edv fixed  # 关闭 CEDV 补偿并使用固定 EDV
+    python3 bq27220_profile.py                    # print v5 recommended values (default, no write)
+    python3 bq27220_profile.py --profile v3       # print v3 values
+    python3 bq27220_profile.py --read             # read back current device values
+    python3 bq27220_profile.py --write            # write (unseal -> full access -> CFGUPDATE -> write -> seal)
+    python3 bq27220_profile.py --write --seed-fcc # new device/first setup: seed FCC = min(1350, design capacity)
+    python3 bq27220_profile.py --write --edv fixed  # disable CEDV compensation and use fixed EDV
 
-不要写 0x92A1（"Design Energy"）：该参数在 SLUUBD4A 中不存在，详见审计报告。
+Do not write 0x92A1 ("Design Energy"): this parameter does not exist in
+SLUUBD4A.
 """
 
 from __future__ import annotations
@@ -31,11 +36,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bqcontrol as bc  # noqa: E402
 
 # ---------------------------------------------------------------------------
-# 1. 地址表：name -> (address, kind, unit, offset)
-#    kind: u1/i1/u2/i2/h2（h2 与 u2 同为无符号大端 2 字节；H1 用 u1）
+# 1. Address table: name -> (address, kind, unit, offset)
+#    kind: u1/i1/u2/i2/h2 (h2 is unsigned big-endian 2 bytes like u2; H1 uses u1)
 # ---------------------------------------------------------------------------
 DATA_FIELDS: dict[str, tuple[int, str, str, int]] = {
-    # ---- Gas Gauging / CEDV Configuration（Table 3-2, p29） ----
+    # ---- Gas Gauging / CEDV Configuration (Table 3-2, p29) ----
     "Battery Low %":                  (0x9251, "u2", "0.01%", 0),
     "Learning Low Temp":              (0x925B, "u1", "0.1C", 0),
     "Overload Current":               (0x9264, "i2", "mA", 0),
@@ -113,7 +118,7 @@ DATA_FIELDS: dict[str, tuple[int, str, str, int]] = {
     "SysDown Set Volt Threshold":     (0x9240, "i2", "mV", 0),
     "SysDown Set Volt Time":          (0x9242, "u1", "s", 0),
     "SysDown Clear Volt Threshold":   (0x9243, "i2", "mV", 0),
-    # ---- Charge inhibit / charge（RAM 段，非 0x40xx） ----
+    # ---- Charge inhibit / charge (RAM section, not 0x40xx) ----
     "Chg Inhibit Temp Low":           (0x91F5, "i2", "0.1C", 0),
     "Chg Inhibit Temp High":          (0x91F7, "i2", "0.1C", 0),
     "Temp Hys":                       (0x91F9, "i2", "0.1C", 0),
@@ -127,7 +132,7 @@ DATA_FIELDS: dict[str, tuple[int, str, str, int]] = {
     "OT Dsg":                         (0x9237, "i2", "0.1C", 0),
     "OT Dsg Time":                    (0x9239, "u1", "s", 0),
     "OT Dsg Recovery":                (0x923A, "i2", "0.1C", 0),
-    # ---- Calibration（写入值需实测，默认 0） ----
+    # ---- Calibration (measured values; default 0) ----
     "CC Offset":                      (0x9180, "i2", "counts", 0),
     "Board Offset":                   (0x91B4, "i1", "counts", 0),
     "Int Temp Offset":                (0x91B5, "i1", "0.1C", 0),
@@ -139,9 +144,9 @@ DATA_FIELDS: dict[str, tuple[int, str, str, int]] = {
 }
 
 # ---------------------------------------------------------------------------
-# 2. GPCCEDV 报告输出（rev=61 那份 cedv_input-report）
+# 2. GPCCEDV report output (rev=61 cedv_input-report)
 #    EMF/C0/R0/T0/R1/TC/C1 + VOC25/VOC50/VOC75 + OCV11
-#    这一组是"电压模型"，与电芯容量无关，v3/v5 共用。
+#    This group is the "voltage model", independent of cell capacity and shared by v3/v5.
 # ---------------------------------------------------------------------------
 CEDV: dict[str, int] = {
     "EMF": 3526,
@@ -154,7 +159,7 @@ CEDV: dict[str, int] = {
     "Age Factor": 0,
 }
 
-# OCV11.txt：SOC 100% -> 0%（即 DOD 0% -> 100%）
+# OCV11.txt: SOC 100% -> 0% (i.e. DOD 0% -> 100%)
 DOD_TABLE: dict[str, int] = {
     "Voltage 0% DOD": 4120,
     "Voltage 10% DOD": 3951,
@@ -169,7 +174,7 @@ DOD_TABLE: dict[str, int] = {
     "Voltage 100% DOD": 3010,
 }
 
-# 公共部分：与容量无关的配置（取 TRM 默认值，除非另有说明）
+# Common part: capacity-independent configuration (TRM defaults unless noted otherwise)
 COMMON: dict[str, int] = {
     "Battery Low %": 700,                 # 7.00%
     "Learning Low Temp": 119,             # 11.9 °C
@@ -190,7 +195,7 @@ COMMON: dict[str, int] = {
     "Cycle Count %": 90,
     "Flag Config A": 0x0C8C,
     "Flag Config B": 0x8C,
-    "Battery ID": 0x00,                   # 不烧 OTP 就保持 0
+    "Battery ID": 0x00,                   # keep at 0 unless OTP is programmed
     "Design Voltage": 3700,
     "Charge Termination Voltage": 100,
     "EDV 0 Hold Time": 1,
@@ -240,7 +245,7 @@ COMMON: dict[str, int] = {
 }
 
 # ---------------------------------------------------------------------------
-# 3. 按硬件版本区分（来自 bq27220_v3.dts / bq27220_v5.dts）
+# 3. Per hardware version (from bq27220_v3.dts / bq27220_v5.dts)
 # ---------------------------------------------------------------------------
 PROFILES: dict[str, dict[str, int]] = {
     "v5": {
@@ -257,32 +262,33 @@ PROFILES: dict[str, dict[str, int]] = {
     },
 }
 
-# 与内核驱动 BQ27220_FCC_INIT_USE_RECOMMENDED 保持一致：出厂 FCC 下限。
-# --seed-fcc 实际写入 min(该值, 设计容量)：v5(1750) 种 1350，v3(1200) 种 1200，
-# 避免把 FCC 种到设计容量之上。内核驱动用同一个 min() 做 seed 和显示映射。
+# Keep in sync with kernel driver BQ27220_FCC_INIT_USE_RECOMMENDED: factory
+# FCC lower bound.  --seed-fcc writes min(value, design capacity): v5 (1750)
+# seeds 1350, v3 (1200) seeds 1200, avoiding FCC above design capacity.  The
+# kernel driver uses the same min() for seeding and display mapping.
 FCC_INIT_RECOMMENDED_MAH = 1350
 
-# EDV 门限的两种方案
-EDV_MODEL = {  # 推荐：打开 CEDV 补偿，让器件用 EMF/C0/R0/T0/R1/TC/C1 自己算 EDV1/EDV2
+# Two EDV threshold options
+EDV_MODEL = {  # Recommended: CEDV compensation computes EDV1/EDV2 from EMF/C0/R0/T0/R1/TC/C1
     # Keep this in sync with the kernel profile. It enables EDV compensation,
     # charge-termination sync, independent-charger learning, FCC limiting,
     # and the cycle-count threshold based on FCC. IGNORE_SD is also set so
     # self-discharge does not look like a load discharge to the counter.
     "Gauging Configuration": 0x093B,      # FCC_LIMIT + IGNORE_SD + FIXED_EDV0 + SC + EDV_CMP + CSYNC + CCT
-    "Fixed EDV 0": 3000,                  # 等于 GPCCEDV 的 CellTermV
-    "Fixed EDV 1": 3385,                  # EDV_CMP=1 时忽略
-    "Fixed EDV 2": 3501,                  # EDV_CMP=1 时忽略
+    "Fixed EDV 0": 3000,                  # GPCCEDV CellTermV
+    "Fixed EDV 1": 3385,                  # ignored when EDV_CMP=1
+    "Fixed EDV 2": 3501,                  # ignored when EDV_CMP=1
 }
-EDV_FIXED = {  # 保守：关闭 CEDV 补偿，直接使用固定 EDV 门限
+EDV_FIXED = {  # Conservative: CEDV compensation off; fixed EDV thresholds
     "Gauging Configuration": 0x0D31,      # EDV_CMP=0
     "Fixed EDV 0": 3010,                  # OCV11 @ 0% SOC
     "Fixed EDV 1": 3120,                  # OCV11 @ 3% SOC
-    "Fixed EDV 2": 3280,                  # OCV11 @ 7% SOC（= Battery Low %）
+    "Fixed EDV 2": 3280,                  # OCV11 @ 7% SOC (= Battery Low %)
 }
 
 
-# 校准偏移量由器件的 MAC 命令实测（BOARD_OFFSET 0x0009 / CC_OFFSET 0x000A /
-# CC_OFFSET_SAVE 0x000B），默认不覆盖，避免把已经标定好的值清成 0。
+# Calibration offsets are measured from the device's MAC commands (BOARD_OFFSET 0x0009 / CC_OFFSET 0x000A /
+# CC_OFFSET_SAVE 0x000B); not overwritten by default so already-calibrated values are not cleared to 0.
 CALIB_OFFSETS = {
     "CC Offset", "Board Offset", "Int Temp Offset", "Ext Temp Offset", "Pack V Offset",
 }
@@ -290,7 +296,7 @@ CALIB_OFFSETS = {
 
 def build_values(profile: str, edv: str = "model", seed_fcc: bool = False,
                  with_calib: bool = False) -> dict[str, int]:
-    """合成一份完整的写入清单（顺序即写入顺序）。"""
+    """Assemble a complete write list (order is the write order)."""
     if profile not in PROFILES:
         raise SystemExit(f"unknown profile {profile!r}, choose from {sorted(PROFILES)}")
     if edv not in ("model", "fixed"):
@@ -326,7 +332,7 @@ def dump(values: dict[str, int]) -> None:
 
 def program(dev: bc.BQ27220, values: dict[str, int], seal: bool = True,
             bat_insert: bool = True) -> None:
-    """unseal -> FULL ACCESS -> CFGUPDATE -> 写全部 -> 退出 -> seal。"""
+    """unseal -> FULL ACCESS -> CFGUPDATE -> write all -> exit -> seal."""
     try:
         dev.unseal_default()
         dev.full_access()
@@ -389,14 +395,14 @@ def main(argv: list[str] | None = None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--profile", choices=sorted(PROFILES), default="v5")
     ap.add_argument("--edv", choices=["model", "fixed"], default="model",
-                    help="model=CEDV 补偿开启(推荐)；fixed=关闭补偿并使用固定 EDV 门限")
+                    help="model=CEDV compensation on (recommended); fixed=compensation off, fixed EDV thresholds")
     ap.add_argument("--seed-fcc", action="store_true",
-                    help="把 Learned FCC 写成 min(1350, 设计容量)（与内核驱动一致）")
+                    help="write Learned FCC as min(1350, design capacity) (matches the kernel driver)")
     ap.add_argument("--with-calib", action="store_true",
-                    help="同时写入校准偏移量（默认跳过，避免清掉已标定值）")
-    ap.add_argument("--write", action="store_true", help="真正写入器件")
-    ap.add_argument("--read", action="store_true", help="读回器件当前值")
-    ap.add_argument("--no-seal", action="store_true", help="写完不执行 SEALED")
+                    help="also write calibration offsets (skipped by default to preserve calibrated values)")
+    ap.add_argument("--write", action="store_true", help="actually write to the device")
+    ap.add_argument("--read", action="store_true", help="read back current device values")
+    ap.add_argument("--no-seal", action="store_true", help="do not execute SEALED after writing")
     ap.add_argument("--bus", type=bc.parse_int_auto, default=bc.DEFAULT_BUS)
     ap.add_argument("--addr", type=bc.parse_int_auto, default=bc.DEFAULT_ADDR)
     ap.add_argument("--force", action="store_true")
@@ -407,10 +413,10 @@ def main(argv: list[str] | None = None) -> int:
     if not (args.write or args.read):
         print(f"# profile={args.profile} edv={args.edv} seed_fcc={args.seed_fcc}")
         dump(values)
-        print("\n# 加 --write 才会写入器件；加 --read 可读回当前值")
+        print("\n# pass --write to write to the device; pass --read to read back current values")
         return 0
 
-    bc.DATA_FIELDS = dict(DATA_FIELDS)   # 用本文件的 RAM 段地址表覆盖 bqcontrol
+    bc.DATA_FIELDS = dict(DATA_FIELDS)   # override bqcontrol with this file's RAM-section table
     bc.INIT_VALUES = dict(values)
 
     try:
