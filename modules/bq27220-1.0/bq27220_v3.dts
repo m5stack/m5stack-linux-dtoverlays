@@ -1,7 +1,11 @@
-// Definitions for Waveshare WM8960 https://github.com/waveshare/WM8960-Audio-HAT
+/*
+ * SPDX-FileCopyrightText: 2026 M5Stack Technology CO LTD
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
 /dts-v1/;
 /plugin/;
-// dtc -@ -I dts -O dtb -o es8389-soundcard-overlay.dtbo  es8389-soundcard-overlay.dts
 / {
     compatible = "brcm,bcm2835";
     fragment@0 {
@@ -16,7 +20,6 @@
                 ti,resistor-sense-mohm = <10>;
                 ti,design-voltage-microvolt = <3700000>;
                 ti,design-capacity-nanoamp-hours = /bits/ 64 <1200000000>;
-                ti,design-energy-nanowatt-hours = /bits/ 64 <4400000000>;
             };
         };
     };

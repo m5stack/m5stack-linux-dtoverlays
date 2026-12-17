@@ -10,3 +10,11 @@
 *.order
 *.symvers
 *.tmp
+.slave
+modules/CardputerQ/docs/utils
+modules/CardputerQ/tests
+modules/CardputerQ/docs/DEPLOY-NEW-DEVICE-SOP.md
+modules/CardputerQ/docs/M5IO-HUBDEV.md
+*.pyc
+camera_shots
+modules/jd9852a/now-decompiled.dts

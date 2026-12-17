@@ -1,11 +1,17 @@
+# SPDX-FileCopyrightText: 2026 M5Stack Technology CO LTD
+#
+# SPDX-License-Identifier: MIT
+
 KERNELDIR ?= /lib/modules/$(shell uname -r)/build
 EXTRADIR ?= /lib/modules/$(shell uname -r)/extra
 ROOTFSPATH ?=
 PWD := $(shell pwd)
 ARCH := $(shell uname -m)
+ifeq ($(ARCH),aarch64)
+ARCH = arm64
+endif
 Target_ko := tca8418_keypad_m5stack
 Target_dts := tca8418_m5stack
-# Module name
 obj-m += $(Target_ko).o
 
 all: $(Target_ko).ko $(Target_dts).dtbo
@@ -14,7 +20,7 @@ $(Target_ko).ko: $(Target_ko).c tca8418_fsm.c
 	$(MAKE) -C $(KERNELDIR) M=$(PWD) ARCH=$(ARCH) modules
 
 $(Target_dts).dtbo: $(Target_dts).dts
-	cpp -nostdinc -undef -x assembler-with-cpp $(DTS_CC_FLAGE) $< $<.tmp
+	cpp -nostdinc -undef -x assembler-with-cpp $(DTS_CC_FLAGS) $< $<.tmp
 	dtc -@ -I dts -O dtb -o $@ $<.tmp
 
 clean:

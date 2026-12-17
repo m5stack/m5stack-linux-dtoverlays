@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * Copyright (c) 2025, Arduino SA
+ */
+
+/dts-v1/;
+/plugin/;
+
+/* The ANX7625 HDMI/DP bridge and the JD9852 panel share dsi@5e94000.
+ * Only one DSI peripheral can exist at a time: disabling the bridge here
+ * avoids "kobject_add_internal failed ... -EEXIST / fail to create dsi
+ * device -17" when the panel DTB is the active one.
+ */
+&{/soc@0/geniqup@4ac0000/i2c@4a84000/encoder@58} {
+	status = "disabled";
+};
+
+&{/} {
+	panel_avdd: regulator-panel-avdd {
+		compatible = "regulator-fixed";
+		regulator-name = "panel-avdd";
+		regulator-always-on;
+	};
+
+	panel_iovcc: regulator-panel-iovcc {
+		compatible = "regulator-fixed";
+		regulator-name = "panel-iovcc";
+		regulator-always-on;
+	};
+};
+
+&mdp {
+    status = "okay";
+};
+
+&mdss_dsi0 {
+	vdda-supply = <&pm4125_l5>;
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	status = "okay";
+
+    panel@0 {
+        compatible = "elida,jd9852";
+        reg = <0>;
+        status = "okay";
+
+		iovcc-supply = <&panel_iovcc>;
+		vdd-supply = <&panel_avdd>;
+
+        port {
+            panel_in: endpoint {
+                remote-endpoint = <&mdss_dsi0_out>;
+            };
+        };
+    };
+
+};
+
+&mdss_dsi0_out {
+	remote-endpoint = <&panel_in>;
+	data-lanes = <0>;
+};

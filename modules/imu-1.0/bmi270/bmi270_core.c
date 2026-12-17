@@ -5,6 +5,7 @@
 #include <linux/i2c.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/units.h>
 
@@ -89,8 +90,21 @@
 #define BMI270_INIT_CTRL_REG				0x59
 #define BMI270_INIT_CTRL_LOAD_DONE_MSK			BIT(0)
 
+#define BMI270_INIT_ADDR_0_REG				0x5b
+#define BMI270_INIT_ADDR_0_MSK				GENMASK(3, 0)
+#define BMI270_INIT_ADDR_1_SHIFT			4
+
 #define BMI270_INIT_DATA_REG				0x5e
 
+/*
+ * Some I2C bridges (e.g. the M5IO-HUB I2C1 bus) cannot carry a single
+ * 8 KiB burst, and regmap's generic splitting would restart every chunk
+ * at the beginning of the init area.  Download the init data in chunks
+ * and program INIT_ADDR_0/1 (word offset) before each chunk, as the Bosch
+ * reference API does.  The chunk size (bytes, even) comes from the
+ * optional "bosch,init-chunk-size" firmware property; absent or 0 uses
+ * a single burst write.
+ */
 #define BMI270_PWR_CONF_REG				0x7c
 #define BMI270_PWR_CONF_ADV_PWR_SAVE_MSK		BIT(0)
 #define BMI270_PWR_CONF_FIFO_WKUP_MSK			BIT(1)
@@ -1149,6 +1163,14 @@ static int bmi270_write_calibration_data(struct bmi270_data *data)
 	const struct firmware *init_data;
 	struct device *dev = data->dev;
 	struct regmap *regmap = data->regmap;
+	u32 chunk_prop = 0;
+	size_t chunk;
+	size_t off, len;
+	unsigned int word;
+	u8 init_addr[2];
+
+	device_property_read_u32(dev, "bosch,init-chunk-size", &chunk_prop);
+	chunk = chunk_prop & ~1U;
 
 	ret = regmap_clear_bits(regmap, BMI270_PWR_CONF_REG,
 				BMI270_PWR_CONF_ADV_PWR_SAVE_MSK);
@@ -1173,8 +1195,27 @@ static int bmi270_write_calibration_data(struct bmi270_data *data)
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to load init data file");
 
-	ret = regmap_bulk_write(regmap, BMI270_INIT_DATA_REG,
-				init_data->data, init_data->size);
+	if (!chunk || chunk >= init_data->size) {
+		ret = regmap_bulk_write(regmap, BMI270_INIT_DATA_REG,
+					init_data->data, init_data->size);
+	} else {
+		ret = 0;
+		for (off = 0; off < init_data->size; off += chunk) {
+			len = min(chunk, init_data->size - off);
+			/* INIT_ADDR counts 16-bit words: ADDR_0[3:0], ADDR_1[7:0]. */
+			word = off / 2;
+			init_addr[0] = word & BMI270_INIT_ADDR_0_MSK;
+			init_addr[1] = word >> BMI270_INIT_ADDR_1_SHIFT;
+			ret = regmap_bulk_write(regmap, BMI270_INIT_ADDR_0_REG,
+						init_addr, sizeof(init_addr));
+			if (ret)
+				break;
+			ret = regmap_bulk_write(regmap, BMI270_INIT_DATA_REG,
+						init_data->data + off, len);
+			if (ret)
+				break;
+		}
+	}
 	release_firmware(init_data);
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to write init data");

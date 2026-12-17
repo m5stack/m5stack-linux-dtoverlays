@@ -1,10 +1,13 @@
+# SPDX-FileCopyrightText: 2026 M5Stack Technology CO LTD
+#
+# SPDX-License-Identifier: MIT
+
 KERNELDIR ?= /lib/modules/$(shell uname -r)/build
 EXTRADIR ?= /lib/modules/$(shell uname -r)/extra
 PWD := $(shell pwd)
 ARCH := $(shell uname -m)
 Target_ko := es8389_m5stack
 Target_dts := es8389_m5stack
-# Module name
 obj-m += $(Target_ko).o
 
 all: $(Target_ko).ko $(Target_dts).dtbo
@@ -13,7 +16,7 @@ $(Target_ko).ko: $(Target_ko).c
 	$(MAKE) -C $(KERNELDIR) M=$(PWD) ARCH=$(ARCH) modules
 
 $(Target_dts).dtbo: $(Target_dts).dts
-	cpp -nostdinc -undef -x assembler-with-cpp $(DTS_CC_FLAGE) $< $<.tmp
+	cpp -nostdinc -undef -x assembler-with-cpp $(DTS_CC_FLAGS) $< $<.tmp
 	dtc -@ -I dts -O dtb -o $@ $<.tmp
 
 clean:
@@ -24,7 +27,6 @@ install: all
 	mkdir -p $(EXTRADIR)
 	cp $(Target_ko).ko $(EXTRADIR)
 	if [ "$(KERNELDIR)" = "/lib/modules/$(shell uname -r)/build" ]; then depmod -a ; fi
-# 	echo "dtoverlay=$(Target_dts)" | tee -a /boot/firmware/config.txt
 
 
 .PHONY: all clean install
