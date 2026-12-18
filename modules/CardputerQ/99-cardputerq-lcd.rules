@@ -1,5 +1,4 @@
-# CardputerQ DRM card (Qualcomm msm_dpu) -> /dev/dri/cardputer-zero-internal
-SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="msm_dpu", \
-  SYMLINK+="dri/cardputer-zero-internal", \
-  TAG+="seat", TAG+="master-of-seat", \
-  ENV{ID_SEAT}="seat-cardputer-zero"
+# msm_dpu DRM fbdev emulation (msmdrmfb) -> /dev/fb_lcd
+SUBSYSTEM=="graphics", KERNEL=="fb[0-9]*", \
+  DRIVERS=="msm_dpu", \
+  SYMLINK+="fb_lcd"
