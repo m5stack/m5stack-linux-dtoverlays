@@ -1,0 +1,8 @@
+# Normalize source files to LF in both the repository and the working tree
+*.c    text eol=lf
+*.h    text eol=lf
+*.cpp  text eol=lf
+*.hpp  text eol=lf
+*.py   text eol=lf
+*.bash text eol=lf
+*.sh   text eol=lf

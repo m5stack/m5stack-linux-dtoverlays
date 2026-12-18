@@ -24,7 +24,7 @@ Product documentation for CoreMP135 and UnitV3 is available under
 | `firmware/` | Reference boot configuration and prebuilt overlays |
 | `doc/` | Product documentation (mostly Chinese); start at [doc/README.md](doc/README.md) |
 | `examples/` | Linux examples (LVGL, M5GFX/LGFX, Qt) |
-| `scripts/` | Cardputer.Q device helpers |
+| `scripts/` | Cardputer.Q device helpers and the Cardputer Zero Grove serial keyboard receiver |
 | `tools/` | Standalone utilities (for example `pi-config` for Raspberry Pi) |
 | `update/` | CoreMP135 update metadata |
 
@@ -97,6 +97,22 @@ review the targets in
 [modules/CardputerZero/Makefile](modules/CardputerZero/Makefile) before
 running it.
 
+#### Cardputer Zero serial keyboard (Cardputer-ADV over Grove UART)
+
+The TCA8418 keypad driver has opt-in support for forwarding key events from a
+Cardputer-ADV over the Grove UART into the CardputerZero built-in keypad input
+device. Injection is **disabled by default**: add the boolean property
+`m5stack,kbd-inject` to the `tca8418@34` device-tree node in your board overlay
+to expose `/dev/cz_kbd_inject` and expand the keypad keybits.
+
+The userspace receiver, protocol documentation, tools, and reference systemd
+unit / APPLaunch drop-in live under
+[scripts/kbd-serial/](scripts/kbd-serial/README.md). They are not installed by
+the module Makefiles; copy and deploy them separately as needed. See
+[scripts/kbd-serial/README.md](scripts/kbd-serial/README.md) for wiring
+(3.3 V TTL, 115200 8N1, no 5 V), the `/dev/cz_kbd_inject` ABI,
+udev/APPLaunch aliases, testing commands, and the reference deployment files.
+
 ### Cardputer.Q
 
 Cardputer.Q support (module directory `modules/CardputerQ/`) covers the
@@ -144,7 +160,7 @@ Cardputer.Q userspace helpers:
 | [aw882xx](modules/aw882xx/README.md) | AW88298 smart PA driver | CM4Stack |
 | [jd9852a](modules/jd9852a/Makefile) | JD9852 MIPI-DSI panel driver and overlay | Cardputer.Q |
 | [m5pmic](modules/m5pmic/README.md) | M5PM1 PMIC (GPIO, pinconf, hwmon, IRQ) | Cardputer.Q |
-| [tca8418-1.0](modules/tca8418-1.0/Makefile) | TCA8418 keypad driver, FSM, keymap, and udev rules | Cardputer Zero, Cardputer.Q |
+| [tca8418-1.0](modules/tca8418-1.0/Makefile) | TCA8418 keypad driver, FSM, keymap, udev rules, and opt-in serial-keyboard injection endpoint | Cardputer Zero, Cardputer.Q |
 | [st7789v-1.0](modules/st7789v-1.0/Makefile) | ST7789V LCD, backlight, and MIPI-DBI panel drivers | Cardputer Zero |
 | [es8389-1.0](modules/es8389-1.0/Makefile) | ES8389/ES8390 audio codec and simple amplifier | Cardputer Zero |
 | [tpa6130](modules/tpa6130/Makefile) | TPA6130A2 headphone amplifier | Cardputer Zero |
@@ -165,6 +181,11 @@ Cardputer.Q userspace helpers:
 - [modules/m5pmic/README.md](modules/m5pmic/README.md) - M5PM1 PMIC driver.
 - [modules/CardputerQ/audio/README.md](modules/CardputerQ/audio/README.md) -
   Cardputer.Q audio stack.
+- [scripts/kbd-serial/README.md](scripts/kbd-serial/README.md) -
+  Cardputer-ADV Grove UART serial keyboard receiver: wiring, driver ABI,
+  reference deployment files, and debugging.
+- [scripts/kbd-serial/PROTOCOL.md](scripts/kbd-serial/PROTOCOL.md) -
+  Grove serial keyboard protocol v1 and current firmware v2.1 extensions.
 
 Build and install details for modules without a README are in their Makefiles.
 

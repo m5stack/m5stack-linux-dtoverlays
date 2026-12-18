@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 M5Stack Technology CO LTD
+#
+# SPDX-License-Identifier: MIT
+#
+# Reference systemd unit for scripts/kbd-serial/cz_serial_kbd.py; copy it to
+# /etc/systemd/system/cz-kbd-serial.service and adjust User=/paths if needed.
+
+[Unit]
+Description=CardputerZero Grove serial keyboard receiver (ADV -> CZ)
+Documentation=https://github.com/m5stack/m5stack-linux-dtoverlays/blob/main/scripts/kbd-serial/README.md
+# Do NOT use Wants=/After=dev-cz_kbd_inject.device here.  This misc device has
+# no early udev "add" event, so its .device unit stays inactive and blocks the
+# service start job (observed after reboot as an inactive service with an empty
+# journal).  Wait for the node with ExecStartPre instead; the daemon also
+# retries both the serial port and the injection device forever.
+After=systemd-udev-settle.service
+
+[Service]
+Type=simple
+# User pi is a member of the input and dialout groups on the CardputerZero image
+# (needed for /dev/cz_kbd_inject and /dev/ttyS0).
+User=pi
+ExecStartPre=/bin/sh -c 'i=0; while [ ! -e /dev/cz_kbd_inject ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done'
+ExecStart=/usr/bin/python3 /usr/local/bin/cz_serial_kbd.py \
+    --port /dev/ttyS0 --baud 115200 \
+    --inject /dev/cz_kbd_inject --backend auto \
+    --stats-interval 60
+Restart=always
+RestartSec=2
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cz-kbd-serial
+
+[Install]
+WantedBy=multi-user.target

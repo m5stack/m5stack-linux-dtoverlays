@@ -26,16 +26,20 @@
 
 
 #include <linux/delay.h>
+#include <linux/fs.h>
 #include <linux/i2c.h>
 #include <linux/init.h>
 #include <linux/input.h>
 #include <linux/input/matrix_keypad.h>
 #include <linux/interrupt.h>
+#include <linux/miscdevice.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/slab.h>
+#include <linux/uaccess.h>
 #include <linux/workqueue.h>
 #include "tca8418_fsm.c"
 
@@ -682,6 +686,149 @@ static void tca8418_cleanup(void *data)
 	destroy_workqueue(keypad_data->wq);
 }
 
+/*
+ * ---------------------------------------------------------------------------
+ * CardputerZero Grove serial keyboard: userspace key injection endpoint
+ *
+ * /dev/cz_kbd_inject lets a userspace process (cz_serial_kbd.py) feed Linux
+ * KEY_* events into the very same input_dev that the on-board TCA8418
+ * keypad uses.  Consumers such as APPLaunch read the internal keyboard via
+ * /dev/input/by-path/platform-3f804000.i2c-event (udev alias
+ * cardputer-zero-internal); injecting here therefore makes remote keys
+ * indistinguishable from physically typed ones, with no launcher changes.
+ *
+ * ABI: write one or more 3-byte records:
+ *       [u16 keycode little-endian][u8 value]   value: 0=release 1=press 2=repeat
+ * A single write() may contain any multiple of 3 bytes; one input_sync() is
+ * emitted at the end of the write (so a modifier+key chord can be batched).
+ *
+ * The endpoint is only exposed when the board's DT node carries
+ * "m5stack,kbd-inject".  This property is opt-in and is not set in the shipped
+ * CardputerZero or Cardputer.Q overlays, so injection is disabled by default;
+ * boards without it keep their original keybit and udev classification.
+ *
+ * Locking: cz_inject_input is only changed under cz_inject_lock, and the
+ * input device is cleared before it is unregistered/put, so a still-open fd
+ * cannot touch a dead input_dev after module removal.  The driver's own
+ * keypad state (key_records / FSM / layer state) is never touched here:
+ * injected keys are deliberately invisible to the on-board key scanner.
+ * ---------------------------------------------------------------------------
+ */
+#define CZ_INJECT_NAME		"cz_kbd_inject"
+#define CZ_INJECT_MAX_RECORDS	64
+
+static struct input_dev *cz_inject_input;
+static DEFINE_MUTEX(cz_inject_lock);
+
+static ssize_t cz_inject_write(struct file *file, const char __user *ubuf,
+			       size_t count, loff_t *ppos)
+{
+	struct input_dev *input;
+	u8 buf[3 * CZ_INJECT_MAX_RECORDS];
+	size_t done = 0;
+	bool reported = false;
+	int ret = 0;
+
+	if (!count || count % 3)
+		return -EINVAL;
+
+	mutex_lock(&cz_inject_lock);
+	input = cz_inject_input;
+	if (!input) {
+		mutex_unlock(&cz_inject_lock);
+		return -ENODEV;
+	}
+
+	while (done < count) {
+		size_t chunk = min_t(size_t, count - done, sizeof(buf));
+		size_t i;
+
+		if (copy_from_user(buf, ubuf + done, chunk)) {
+			ret = -EFAULT;
+			break;
+		}
+
+		for (i = 0; i < chunk; i += 3) {
+			u16 keycode = (u16)(buf[i] | (buf[i + 1] << 8));
+			u8 value = buf[i + 2];
+
+			if (!keycode || keycode > KEY_MAX || value > 2)
+				continue;
+			/* value==2 is passed through as autorepeat. */
+			input_event(input, EV_KEY, keycode, value);
+			reported = true;
+		}
+		done += chunk;
+	}
+
+	if (reported)
+		input_sync(input);
+	mutex_unlock(&cz_inject_lock);
+
+	return ret ? ret : (ssize_t)count;
+}
+
+static const struct file_operations cz_inject_fops = {
+	.owner	= THIS_MODULE,
+	.write	= cz_inject_write,
+};
+
+static struct miscdevice cz_inject_misc = {
+	.minor	= MISC_DYNAMIC_MINOR,
+	.name	= CZ_INJECT_NAME,
+	.fops	= &cz_inject_fops,
+	/*
+	 * 0660: root and the input group may inject.  99-cardputer-keyboard.rules
+	 * assigns the node GROUP="input", MODE="0660".
+	 */
+	.mode	= 0660,
+};
+
+static void cz_inject_cleanup(void *data)
+{
+	/*
+	 * Order matters: stop accepting/reporting first (wait for any in-flight
+	 * write via the mutex), then remove the node.  Calls arriving on an
+	 * already-open fd after this point return -ENODEV instead of touching
+	 * the input device that is about to be unregistered.
+	 */
+	mutex_lock(&cz_inject_lock);
+	cz_inject_input = NULL;
+	mutex_unlock(&cz_inject_lock);
+	misc_deregister(&cz_inject_misc);
+}
+
+static int cz_inject_register(struct device *dev, struct input_dev *input)
+{
+	int ret;
+
+	mutex_lock(&cz_inject_lock);
+	if (cz_inject_input) {
+		/* Only one TCA8418 keypad on this board; keep the first one. */
+		mutex_unlock(&cz_inject_lock);
+		return -EBUSY;
+	}
+
+	/*
+	 * cz_inject_misc is a single static object, so it must only be
+	 * registered once; keeping the lock across misc_register() also
+	 * serializes concurrent probes.
+	 */
+	ret = misc_register(&cz_inject_misc);
+	if (ret) {
+		mutex_unlock(&cz_inject_lock);
+		return ret;
+	}
+	cz_inject_input = input;
+	mutex_unlock(&cz_inject_lock);
+
+	ret = devm_add_action_or_reset(dev, cz_inject_cleanup, NULL);
+	if (ret)
+		return ret;	/* devm_add_action_or_reset() already cleaned up */
+
+	return 0;
+}
+
 static int tca8418_parse_led_mode(struct device *dev,
 				  struct tca8418_mode_led *led,
 				  const char *property)
@@ -739,6 +886,7 @@ static int tca8418_keypad_probe(struct i2c_client *client)
 	unsigned int keymap_size;
 	int error, row_shift;
 	u8 reg;
+	bool kbd_inject;
 
 	/* Check i2c driver capabilities */
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_SMBUS_BYTE_DATA)) {
@@ -746,6 +894,9 @@ static int tca8418_keypad_probe(struct i2c_client *client)
 			dev_driver_string(&client->adapter->dev));
 		return -ENODEV;
 	}
+
+	/* Grove serial-keyboard injection is opt-in and disabled by default. */
+	kbd_inject = device_property_read_bool(dev, "m5stack,kbd-inject");
 
 	error = matrix_keypad_parse_properties(dev, &rows, &cols);
 	if (error)
@@ -894,6 +1045,24 @@ static int tca8418_keypad_probe(struct i2c_client *client)
 	input_set_capability(input, EV_KEY, KEY_CD);
 	input_set_capability(input, EV_KEY, KEY_DVD);
 
+	/*
+	 * The Grove serial-keyboard receiver injects final Linux keycodes that
+	 * the ADV keymap resolves (including keys the on-board keymaps do not
+	 * carry, e.g. KEY_LEFTCTRL / KEY_LEFTALT / KEY_LEFTMETA or any key the
+	 * ADV layout adds later).  input_event() silently drops keycodes that
+	 * are not in input->keybit, so advertise the whole standard keyboard
+	 * range (0x01..0xff) in addition to the two >0xff keys above.
+	 * KEY_* consumer codes used by PROTOCOL.md (mute/volume/play/brightness)
+	 * are all inside 0x01..0xff and thus covered.
+	 *
+	 * Only do this when the board opted in, so boards without the Grove
+	 * receiver keep their original keybit and udev classification.
+	 */
+	if (kbd_inject) {
+		for (int i = 1; i < 256; i++)
+			input_set_capability(input, EV_KEY, i);
+	}
+
 	if (device_property_read_bool(dev, "keypad,autorepeat"))
 		__set_bit(EV_REP, input->evbit);
 
@@ -923,6 +1092,21 @@ static int tca8418_keypad_probe(struct i2c_client *client)
 		dev_err(dev, "Unable to register input device, error: %d\n",
 			error);
 		return error;
+	}
+
+	/*
+	 * Expose /dev/cz_kbd_inject.  Failure here is not fatal: the on-board
+	 * keyboard must keep working even if the injection endpoint is
+	 * unavailable (e.g. a second probe raced us).
+	 */
+	if (kbd_inject) {
+		error = cz_inject_register(dev, input);
+		if (error)
+			dev_warn(dev, "cz_kbd_inject: unable to register /dev/%s: %d\n",
+				 CZ_INJECT_NAME, error);
+		else
+			dev_info(dev, "cz_kbd_inject: /dev/%s ready (write [u16 le][u8])\n",
+				 CZ_INJECT_NAME);
 	}
 
 	return 0;
