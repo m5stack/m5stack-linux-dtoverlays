@@ -563,6 +563,53 @@ fragment@5 {
             regulator-always-on;
             regulator-boot-on;
         };
+
+        /* Release the stock volume keys (GPIO36 down, GPIO96 up) for GPIO use. */
+        gpio-keys {
+            status = "disabled";
+        };
+
+        /*
+         * Connector power rails exposed as LED class devices, so userspace
+         * can switch them via /sys/class/leds/<label>/brightness (brightness
+         * 1 = supply on, 0 = off).  All four enables are active high and have
+         * 100 kOhm pull-downs; keep them off at boot.
+         *
+         * The stock DTB already has a root /leds node compatible with
+         * "gpio-leds"; fdtoverlay merges these children into it.
+         *
+         *   ext_5v_out        <- HAT_EN    (M5IO-HUB logic index 13)
+         *   grove_5v_out_uart <- GROVE1_EN (M5IO-HUB logic index 9)
+         *   grove_5v_out_iic  <- GROVE2_EN (M5IO-HUB logic index 14)
+         *   qwiic_out         <- QWIIC_EN  (M5IO-HUB logic index 12)
+         */
+        leds {
+            compatible = "gpio-leds";
+
+            ext_5v_out {
+                label = "ext_5v_out";
+                gpios = <&m5io_hub_gpio 13 GPIO_ACTIVE_HIGH>;
+                default-state = "off";
+            };
+
+            grove_5v_out_uart {
+                label = "grove_5v_out_uart";
+                gpios = <&m5io_hub_gpio 9 GPIO_ACTIVE_HIGH>;
+                default-state = "off";
+            };
+
+            grove_5v_out_iic {
+                label = "grove_5v_out_iic";
+                gpios = <&m5io_hub_gpio 14 GPIO_ACTIVE_HIGH>;
+                default-state = "off";
+            };
+
+            qwiic_out {
+                label = "qwiic_out";
+                gpios = <&m5io_hub_gpio 12 GPIO_ACTIVE_HIGH>;
+                default-state = "off";
+            };
+        };
     };
 };
 
