@@ -100,6 +100,7 @@ else
 endif
 	python3 /opt/rpi-config.py --no-backup section-add all dtoverlay gpio-ir,gpio_pin=13,gpio_pull=up
 	python3 /opt/rpi-config.py --no-backup section-add all dtoverlay gpio-ir-tx,gpio_pin=12
+	python3 /opt/rpi-config.py --no-backup section-add all gpio      4=op,dl
 
 
 .PHONY: all clean install install_dts install_ko install_led_permissions config_setup
