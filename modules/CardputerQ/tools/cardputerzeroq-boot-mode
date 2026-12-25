@@ -1,0 +1,107 @@
+#!/bin/sh
+# CardputerZeroQ boot scheme switch (run as root, then reboot):
+#   cardputerzeroq-boot-mode normal|driver|stock|status
+#
+# normal/driver: default to cardputerzeroq.conf (merged CardputerZeroQ DTB)
+# stock:         default to the stock Debian entry for the running kernel
+#                (firmware/U-Boot-provided default device tree)
+# status:        show the current default, entries and live DT state
+#
+# The image builds with a fixed /etc/kernel/entry-token, so entry names do
+# not depend on /etc/machine-id; stock entries are found by kernel version.
+set -eu
+
+EFI_ROOT="${EFI_ROOT:-}"
+CPQ_ESP_PATH="${CPQ_ESP_PATH:-/boot/efi}"
+ESP_PATH="${EFI_ROOT}${CPQ_ESP_PATH}"
+LOADER="$ESP_PATH/loader/loader.conf"
+ENTRY_DIR="$ESP_PATH/loader/entries"
+DRIVER_ENTRY="${CPQ_EFI_ENTRY:-cardputerzeroq.conf}"
+BOOT_TIMEOUT="${CPQ_EFI_TIMEOUT:-0}"
+KVER="$(uname -r)"
+
+[ "$(id -u)" = 0 ] || { echo "cardputerzeroq-boot-mode: run as root" >&2; exit 1; }
+[ -f "$LOADER" ] || { echo "missing $LOADER" >&2; exit 1; }
+
+find_stock_entry() {
+    for f in "$ENTRY_DIR"/*.conf; do
+        [ -f "$f" ] || continue
+        base="$(basename "$f")"
+        case "$base" in
+            "$DRIVER_ENTRY" | cardputerzeroq*.conf) continue ;;
+        esac
+        dt="$(awk '!/^[[:space:]]*#/ && $1 == "devicetree" { print $2; exit }' "$f")"
+        [ -z "$dt" ] || continue
+        case "$base" in
+            *-"$KVER".conf) echo "$base"; return 0 ;;
+        esac
+    done
+    for f in "$ENTRY_DIR"/*.conf; do
+        [ -f "$f" ] || continue
+        base="$(basename "$f")"
+        case "$base" in
+            "$DRIVER_ENTRY" | cardputerzeroq*.conf) continue ;;
+        esac
+        dt="$(awk '!/^[[:space:]]*#/ && $1 == "devicetree" { print $2; exit }' "$f")"
+        [ -z "$dt" ] || continue
+        ver="$(awk '$1 == "version" { print $2; exit }' "$f")"
+        if [ "$ver" = "$KVER" ]; then
+            echo "$base"
+            return 0
+        fi
+    done
+    return 1
+}
+
+case "${1:-}" in
+    normal | driver) DEF="$DRIVER_ENTRY" ;;
+    stock)
+        DEF="$(find_stock_entry)" || {
+            echo "cardputerzeroq-boot-mode: no stock entry found for kernel $KVER" >&2
+            exit 1
+        }
+        ;;
+    status)
+        echo "loader.conf default: $(sed -n 's/^default[[:space:]]*//p' "$LOADER" | tail -1)"
+        echo "loader.conf timeout: $(sed -n 's/^timeout[[:space:]]*//p' "$LOADER" | tail -1)"
+        echo "entries:"
+        ls "$ENTRY_DIR"
+        echo "kernel: $KVER"
+        echo "model: $(cat /proc/device-tree/model 2>/dev/null || true)"
+        echo "SE0 spi status: $(cat /sys/firmware/devicetree/base/soc@0/geniqup@4ac0000/spi@4a80000/status 2>/dev/null || true)"
+        echo "SE0 i2c status: $(cat /sys/firmware/devicetree/base/soc@0/geniqup@4ac0000/i2c@4a80000/status 2>/dev/null || true)"
+        echo "SE0 spidev@0 compatible: $(cat /sys/firmware/devicetree/base/soc@0/geniqup@4ac0000/spi@4a80000/spidev@0/compatible 2>/dev/null || true)"
+        if [ -z "$EFI_ROOT" ] && command -v bootctl >/dev/null 2>&1; then
+            echo "bootctl list (effective default is marked):"
+            bootctl --esp-path="$ESP_PATH" list 2>/dev/null | sed -n '1,40p' || true
+        fi
+        exit 0
+        ;;
+    *)
+        echo "usage: $0 normal|driver|stock|status" >&2
+        exit 2
+        ;;
+esac
+
+[ -f "$ENTRY_DIR/$DEF" ] || { echo "boot entry not found: $DEF" >&2; exit 1; }
+
+TMP="$(mktemp)"
+awk -v def="$DEF" '
+    /^default[[:space:]]/ { next }
+    { print }
+    END { print "default " def }
+' "$LOADER" >"$TMP"
+cat "$TMP" >"$LOADER"
+rm -f "$TMP"
+
+# systemd-boot stores a menu-selected entry in the LoaderEntryDefault EFI
+# variable, which overrides loader.conf. Update the EFI variables as well so
+# the requested scheme wins even after a manual menu selection.
+if [ -z "$EFI_ROOT" ] && command -v bootctl >/dev/null 2>&1; then
+    bootctl --esp-path="$ESP_PATH" set-default "$DEF" >/dev/null 2>&1 || \
+        echo "warning: bootctl set-default failed; updated loader.conf only" >&2
+    bootctl --esp-path="$ESP_PATH" set-timeout "$BOOT_TIMEOUT" >/dev/null 2>&1 || \
+        echo "warning: bootctl set-timeout failed; loader.conf keeps timeout $BOOT_TIMEOUT" >&2
+fi
+sync
+echo "boot scheme set to: $DEF (reboot to apply)"

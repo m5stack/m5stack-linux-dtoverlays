@@ -10,7 +10,7 @@ configuration, userspace tools, examples, and documentation.
 | --- | --- | --- |
 | **CM4Stack** | Raspberry Pi CM4 (BCM2711) | [overlays/cm4stack/README.md](overlays/cm4stack/README.md), `modules/m5stack-cm4/`, `modules/aw882xx/` |
 | **Cardputer Zero** | Raspberry Pi CM0 (v3/V0.3 and v5/V0.5 revisions) | `modules/CardputerZero/` and the peripheral modules below |
-| **Cardputer.Q** | Arduino UNO Q (QRB2210 / qcm2290 + PM4125) carrier board with M5IO-HUB | `modules/CardputerQ/`, [modules/CardputerQ/audio/README.md](modules/CardputerQ/audio/README.md) |
+| **Cardputer.Q** | Arduino UNO Q (QRB2210 / qcm2290 + PM4125) carrier board with M5IO-HUB | [modules/CardputerQ/README.md](modules/CardputerQ/README.md), [modules/CardputerQ/audio/README.md](modules/CardputerQ/audio/README.md) |
 
 Product documentation for CoreMP135 and UnitV3 is available under
 [`doc/`](doc/README.md).
@@ -118,19 +118,38 @@ udev/APPLaunch aliases, testing commands, and the reference deployment files.
 Cardputer.Q support (module directory `modules/CardputerQ/`) covers the
 M5IO-HUB host stack, the board overlay, audio, and userspace tools.
 
+On a booted Cardputer.Q running the Arduino UNO Q Debian image, one command
+builds and installs the complete stack, then configures the systemd-boot
+CardputerZeroQ entry, merged DTB and kernel `video=` option:
+
+```sh
+sudo ./modules/CardputerQ/install.sh
+```
+
+It installs missing build prerequisites with `apt-get` (`gcc`, `make`, `cpp`,
+`device-tree-compiler`, `kmod` and `linux-headers-$(uname -r)`), builds the
+modules against the running kernel, installs the rootfs files, and updates the
+ESP and `/etc/kernel/cmdline`. Reboot afterwards. See
+[modules/CardputerQ/README.md](modules/CardputerQ/README.md) for the options
+(including `--no-deps` and offline installs against a mounted rootfs + ESP),
+the stock-entry fallback, and troubleshooting.
+
+For a manual build, cross-build, or a custom pre-merged DTB:
+
 ```sh
 # On the device: build the M5IO-HUB modules and overlay
 make -C modules/CardputerQ all
 
-# On the device: install modules, overlay, udev rules, UAPI, and keypad driver
+# On the device: install modules, overlays, udev rules, UAPI, audio and tools
 sudo make -C modules/CardputerQ install
 
-# Install a complete, merged DTB (the QRB2210 boot flow does not load DTBOs)
-sudo make -C modules/CardputerQ install-dtb \
-    DTB=merged.dtb DTB_INSTALL_PATH=/path/to/board.dtb
+# On the device: configure the merged DTB, boot entry, video= and boot-mode
+sudo make -C modules/CardputerQ install-system
 
-# Install the audio codec modules, UCM files, and GPIO service
-sudo ./modules/CardputerQ/audio/install.sh
+# Install a supplied, already merged DTB (the QRB2210 boot flow does not load
+# DTBOs dynamically)
+sudo make -C modules/CardputerQ install-dtb \
+    DTB=merged.dtb DTB_INSTALL_PATH=/boot/efi/dtb/qcom/board.dtb
 ```
 
 For a different kernel tree or a cross build, pass `KERNELDIR`, `KERNEL_OUT`,
@@ -155,7 +174,7 @@ Cardputer.Q userspace helpers:
 | Module | Purpose | Target |
 | --- | --- | --- |
 | [CardputerZero](modules/CardputerZero/Makefile) | Board overlays (v3/v5), powerfail, audio, GPIO forwarder, LED rules | Cardputer Zero |
-| [CardputerQ](modules/CardputerQ/Makefile) | M5IO-HUB host stack, overlay, UAPI, audio stack, tools | Cardputer.Q |
+| [CardputerQ](modules/CardputerQ/README.md) | M5IO-HUB host stack, overlay, UAPI, audio stack, tools, installer | Cardputer.Q |
 | [m5stack-cm4](modules/m5stack-cm4/Makefile) | CM4Stack overlay (display, touch, RTC) | CM4Stack |
 | [aw882xx](modules/aw882xx/README.md) | AW88298 smart PA driver | CM4Stack |
 | [jd9852a](modules/jd9852a/Makefile) | JD9852 MIPI-DSI panel driver and overlay | Cardputer.Q |
@@ -178,6 +197,8 @@ Cardputer.Q userspace helpers:
   support guide.
 - [modules/aw882xx/README.md](modules/aw882xx/README.md) - AW882xx build and
   boot-loading instructions.
+- [modules/CardputerQ/README.md](modules/CardputerQ/README.md) - Cardputer.Q
+  online/offline install, boot configuration, and stock fallback.
 - [modules/m5pmic/README.md](modules/m5pmic/README.md) - M5PM1 PMIC driver.
 - [modules/CardputerQ/audio/README.md](modules/CardputerQ/audio/README.md) -
   Cardputer.Q audio stack.

@@ -16,6 +16,11 @@ KERNEL_OUT ?=
 EXTRADIR ?= /lib/modules/$(shell uname -r)/extra/m5io
 ROOTFSPATH ?=
 OVERLAYDIR ?= $(ROOTFSPATH)/boot/firmware/overlays
+ESP_PATH ?= $(ROOTFSPATH)/boot/efi
+KERNEL_CMDLINE ?= $(ROOTFSPATH)/etc/kernel/cmdline
+BOOT_ENTRY ?= cardputerzeroq.conf
+BOOT_TIMEOUT ?= 0
+BOOT_VIDEO_ARG ?= video=DSI-1:320x170-16
 KVER ?= $(shell uname -r)
 JD9852A_DIR ?= ../jd9852a
 BQ27220_DIR ?= ../bq27220-1.0
@@ -63,7 +68,7 @@ KERNEL_ARGS := $(if $(KERNEL_OUT),O=$(KERNEL_OUT)) M=$(CURDIR) \
 	KBUILD_MODPOST_WARN=$(KBUILD_MODPOST_WARN)
 
 .PHONY: all module modules dtbs install install-drivers install-module install-dtbs \
-	install-rules install-uapi install-dtb install-tca8418 \
+	install-rules install-uapi install-dtb install-tca8418 install-tools install-system \
 	install-jd9852a install-bq27220 install-imu install-m5pmic install-audio \
 	clean clean-dtbs help check-kernel
 
@@ -136,6 +141,7 @@ install-jd9852a:
 	$(MAKE) -C "$(JD9852A_DIR)" install \
 		KERNELDIR="$(KERNEL_BUILD_DIR)" ARCH="$(ARCH)" CROSS_COMPILE="$(CROSS_COMPILE)" \
 		EXTRADIR="$(EXTRADIR)" ROOTFSPATH="$(ROOTFSPATH)"
+	install -D -m 0644 "$(JD9852A_DIR)/jd9852a.dtbo" "$(OVERLAYDIR)/jd9852a.dtbo"
 
 install-bq27220:
 	@test -d "$(BQ27220_DIR)" || { \
@@ -189,10 +195,19 @@ install-audio:
 		"$(ROOTFSPATH)/usr/local/bin/cpq-audio-gpio.sh"
 	install -D -m 0644 "$(AUDIO_DIR)/system/cpq-audio-gpio.service" \
 		"$(ROOTFSPATH)/etc/systemd/system/cpq-audio-gpio.service"
-	@if [ -z "$(ROOTFSPATH)" ]; then \
+	@if [ -n "$(ROOTFSPATH)" ]; then \
+		install -d "$(ROOTFSPATH)/etc/systemd/system/multi-user.target.wants"; \
+		ln -sf ../cpq-audio-gpio.service \
+			"$(ROOTFSPATH)/etc/systemd/system/multi-user.target.wants/cpq-audio-gpio.service"; \
+	else \
 		systemctl daemon-reload; \
 		systemctl enable cpq-audio-gpio.service; \
 	fi
+
+install-tools:
+	for tool in tools/*.py; do \
+		install -D -m 0755 "$$tool" "$(ROOTFSPATH)/usr/local/bin/$$(basename "$$tool")"; \
+	done
 
 # Install a prebuilt, already merged DTB only when both paths are supplied:
 # make install-dtb DTB=merged.dtb DTB_INSTALL_PATH=/boot/efi/dtb/qcom/board.dtb
@@ -204,9 +219,29 @@ install-dtb:
 install-drivers: install-module install-tca8418 install-jd9852a install-bq27220 \
 	install-imu install-m5pmic install-audio
 
-install: all install-drivers install-dtbs install-rules install-uapi
+install: all install-drivers install-dtbs install-rules install-uapi install-tools
+	rm -f "$(OVERLAYDIR)/tca8418_m5stack.dtbo" \
+		"$(OVERLAYDIR)/cardputerzeroq-overlay.dtbo" \
+		"$(ROOTFSPATH)/etc/udev/rules.d/99-cardputerzeroq-keyboard.rules" \
+		"$(ROOTFSPATH)/etc/udev/rules.d/99-cardputer-zero-keyboard.rules"
 	@if [ "$(KERNELDIR)" = "/lib/modules/$(shell uname -r)/build" ] && \
 		[ -z "$(ROOTFSPATH)" ]; then depmod -a; fi
+
+# Online or image-build (mounted rootfs + ESP) boot/system configuration:
+# merged DTB, systemd-boot entry, kernel video= option and boot-mode helper.
+# The top-level ./install.sh calls this automatically after installing the
+# rootfs files; online installs can also run it directly to refresh the boot
+# configuration without rebuilding the modules.
+install-system:
+	ROOTFSPATH="$(ROOTFSPATH)" \
+	ESP_PATH="$(ESP_PATH)" \
+	OVERLAYDIR="$(OVERLAYDIR)" \
+	KERNEL_CMDLINE="$(KERNEL_CMDLINE)" \
+	KVER="$(KVER)" \
+	BOOT_ENTRY="$(BOOT_ENTRY)" \
+	BOOT_TIMEOUT="$(BOOT_TIMEOUT)" \
+	BOOT_VIDEO_ARG="$(BOOT_VIDEO_ARG)" \
+	"$(CURDIR)/scripts/install-system.sh"
 
 clean:
 	@if [ -f "$(KERNELDIR)/Makefile" ]; then \
@@ -222,7 +257,8 @@ help:
 	@echo "  all             Build modules and DT overlays"
 	@echo "  module          Build M5IO-HUB kernel modules"
 	@echo "  dtbs            Build all DT overlays"
-	@echo "  install         Install all CardputerQ drivers, overlays and udev rules"
+	@echo "  install         Install rootfs files (drivers, overlays, rules, tools)"
+	@echo "  install-system  Merge/install DTB, boot entry, video= arg and boot-mode"
 	@echo "  install-tca8418 Install the sibling TCA8418 keyboard module"
 	@echo "  install-jd9852a Install the JD9852 DSI panel driver"
 	@echo "  install-bq27220 Install the M5Stack BQ27220 driver (coexists with built-in)"
@@ -231,7 +267,10 @@ help:
 	@echo "  install-audio   Install audio drivers + UCM/WirePlumber/GPIO service"
 	@echo "  install-dtb     Install a supplied, already merged complete DTB"
 	@echo "  install-uapi    Install the userspace OTA ioctl header"
+	@echo "  install-tools   Install CardputerQ userspace tools into /usr/local/bin"
 	@echo "  clean           Remove generated files"
+	@echo ""
+	@echo "Online install: run ./install.sh (builds, installs rootfs and boot config)."
 	@echo ""
 	@echo "Variables:"
 	@echo "  KERNELDIR=$(KERNELDIR)"
@@ -241,4 +280,9 @@ help:
 	@echo "  ROOTFSPATH=$(ROOTFSPATH)"
 	@echo "  EXTRADIR=$(EXTRADIR)"
 	@echo "  OVERLAYDIR=$(OVERLAYDIR)"
+	@echo "  ESP_PATH=$(ESP_PATH)"
+	@echo "  KERNEL_CMDLINE=$(KERNEL_CMDLINE)"
+	@echo "  BOOT_ENTRY=$(BOOT_ENTRY)"
+	@echo "  BOOT_TIMEOUT=$(BOOT_TIMEOUT)"
+	@echo "  BOOT_VIDEO_ARG=$(BOOT_VIDEO_ARG)"
 	@echo "  KVER=$(KVER)"
