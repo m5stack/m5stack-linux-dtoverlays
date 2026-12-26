@@ -26,6 +26,7 @@
 
 
 #include <linux/delay.h>
+#include <linux/device.h>
 #include <linux/fs.h>
 #include <linux/i2c.h>
 #include <linux/init.h>
@@ -39,6 +40,8 @@
 #include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/slab.h>
+#include <linux/spinlock.h>
+#include <linux/sysfs.h>
 #include <linux/uaccess.h>
 #include <linux/workqueue.h>
 #include "tca8418_fsm.c"
@@ -55,6 +58,7 @@
 /* TCA8418 hardware limits */
 #define TCA8418_MAX_ROWS	8
 #define TCA8418_MAX_COLS	10
+#define TCA8418_MODIFIER_COUNT	3
 
 /* TCA8418 register offsets */
 #define REG_CFG			0x01
@@ -170,6 +174,111 @@ struct tca8418_keypad {
 	unsigned short *keymap;
 	struct tca8418_key_record *key_records;
 	unsigned int key_count;
+
+	/*
+	 * Snapshot of the three modifier FSMs exported through the read-only
+	 * "modifier_state" sysfs attribute.  Keep this ABI in sync with
+	 * Keyboard-Guide's modifier_state parser:
+	 *   0=Inactive, 1=Pressed/Held, 2=OneShot, 3=Locked, 4=Held.
+	 * modifier_modes is indexed like _key[]: 0=sym, 1=shift, 2=fn.
+	 */
+	spinlock_t modifier_state_lock;
+	u8 modifier_modes[TCA8418_MODIFIER_COUNT];
+	u8 modifier_changed_mask;
+	u64 modifier_sequence;
+};
+
+static u8 tca8418_modifier_mode_from_state(State state)
+{
+	switch (state) {
+	case ST_ACTIVE:
+		return 1;
+	case ST_WAIT_ACTIVE_LEAVE:
+	case ST_ONESHOT:
+		return 2;
+	case ST_LOCKED:
+	case ST_LOCKED_WAIT_LEAVE:
+	case ST_LOCKED_LEAVE:
+		return 3;
+	case ST_HOLD:
+		return 4;
+	case ST_IDLE:
+	default:
+		return 0;
+	}
+}
+
+static void tca8418_modifier_state_update(struct tca8418_keypad *keypad_data)
+{
+	u8 modes[TCA8418_MODIFIER_COUNT];
+	unsigned long flags;
+	u8 changed = 0;
+	int i;
+
+	for (i = 0; i < TCA8418_MODIFIER_COUNT; i++)
+		modes[i] = tca8418_modifier_mode_from_state(
+			keypad_data->_key[i]->fsm.state);
+
+	spin_lock_irqsave(&keypad_data->modifier_state_lock, flags);
+	for (i = 0; i < TCA8418_MODIFIER_COUNT; i++) {
+		if (keypad_data->modifier_modes[i] == modes[i])
+			continue;
+		keypad_data->modifier_modes[i] = modes[i];
+		changed |= BIT(i);
+	}
+	if (changed) {
+		keypad_data->modifier_changed_mask = changed;
+		keypad_data->modifier_sequence++;
+	}
+	spin_unlock_irqrestore(&keypad_data->modifier_state_lock, flags);
+}
+
+/*
+ * Userspace ABI.  Keyboard-Guide reads this every 25 ms to follow the
+ * modifier state machine (Held/OneShot/Locked) instead of guessing it from
+ * evdev key events, which cannot represent the driver's FSM timing.
+ *
+ * The five fields required by the parser are always emitted:
+ *   version, sequence, shift, sym, fn.
+ * The remaining fields mirror the Zero keyboard's modifier_state layout;
+ * changed_mask bits are 0=sym, 1=shift, 2=fn.
+ */
+static ssize_t modifier_state_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
+{
+	struct tca8418_keypad *keypad_data = dev_get_drvdata(dev);
+	unsigned long flags;
+	u8 modes[TCA8418_MODIFIER_COUNT];
+	u8 changed_mask;
+	u64 sequence;
+
+	if (!keypad_data)
+		return -ENODEV;
+
+	spin_lock_irqsave(&keypad_data->modifier_state_lock, flags);
+	memcpy(modes, keypad_data->modifier_modes, sizeof(modes));
+	changed_mask = keypad_data->modifier_changed_mask;
+	sequence = keypad_data->modifier_sequence;
+	spin_unlock_irqrestore(&keypad_data->modifier_state_lock, flags);
+
+	return sysfs_emit(buf,
+			  "version=1 sequence=%llu changed_mask=0x%02x reason=0 sym=%u shift=%u fn=%u ctrl=0 alt=0\n",
+			  (unsigned long long)sequence,
+			  (unsigned int)changed_mask,
+			  (unsigned int)modes[0],
+			  (unsigned int)modes[1],
+			  (unsigned int)modes[2]);
+}
+
+static DEVICE_ATTR_RO(modifier_state);
+
+static struct attribute *tca8418_modifier_state_attrs[] = {
+	&dev_attr_modifier_state.attr,
+	NULL,
+};
+
+static const struct attribute_group tca8418_modifier_state_group = {
+	.attrs = tca8418_modifier_state_attrs,
 };
 
 /*
@@ -365,6 +474,7 @@ static void tca8418_fsm_timer_work(struct work_struct *work)
 	if (device->state == ST_ACTIVE ||
 	    device->state == ST_WAIT_ACTIVE_LEAVE)
 		tca8418_dispatch(device, EV_TIMEOUT_300);
+	tca8418_modifier_state_update(keypad_data);
 	input_sync(keypad_data->input);
 }
 
@@ -438,6 +548,7 @@ static void tca8418_fsm_cleanup(struct tca8418_keypad *keypad_data)
 	tca8418_fsm_cleanup_device(keypad_data, &keypad_data->sym_key.fsm);
 	tca8418_fsm_cleanup_device(keypad_data, &keypad_data->shift_key.fsm);
 	tca8418_fsm_cleanup_device(keypad_data, &keypad_data->fn_key.fsm);
+	tca8418_modifier_state_update(keypad_data);
 }
 
 
@@ -534,9 +645,11 @@ static void tca8418_process_key_event(struct tca8418_keypad *keypad_data,
 		if (keypad_data->_key[i]->scan_code == code)
 		{
 			tca8418_fsm_process(keypad_data, keypad_data->_key[i], pressed);
+			tca8418_modifier_state_update(keypad_data);
 			return;
 		}
 	tca8418_process_ordinary_key(keypad_data, code, pressed);
+	tca8418_modifier_state_update(keypad_data);
 }
 
 
@@ -919,6 +1032,9 @@ static int tca8418_keypad_probe(struct i2c_client *client)
 	if (!keypad_data)
 		return -ENOMEM;
 
+	spin_lock_init(&keypad_data->modifier_state_lock);
+	dev_set_drvdata(dev, keypad_data);
+
 	keypad_data->_key[0] = &keypad_data->sym_key;
 	keypad_data->_key[1] = &keypad_data->shift_key;
 	keypad_data->_key[2] = &keypad_data->fn_key;
@@ -1093,6 +1209,16 @@ static int tca8418_keypad_probe(struct i2c_client *client)
 			error);
 		return error;
 	}
+
+	/*
+	 * Expose the modifier FSM state for Keyboard-Guide.  Failure here is
+	 * not fatal: the on-board keyboard must keep working even if the
+	 * attribute cannot be created.
+	 */
+	error = devm_device_add_group(dev, &tca8418_modifier_state_group);
+	if (error)
+		dev_warn(dev, "modifier_state: unable to create sysfs attribute: %d\n",
+			 error);
 
 	/*
 	 * Expose /dev/cz_kbd_inject.  Failure here is not fatal: the on-board
