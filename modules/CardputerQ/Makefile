@@ -191,17 +191,17 @@ install-audio:
 		"$(ROOTFSPATH)/usr/share/alsa/ucm2/Qualcomm/qcm2290/Arduino-Imola-HiFi.conf"
 	install -D -m 0644 "$(AUDIO_DIR)/system/50-cpq-s16.conf" \
 		"$(ROOTFSPATH)/etc/wireplumber/wireplumber.conf.d/50-cpq-s16.conf"
-	install -D -m 0755 "$(AUDIO_DIR)/system/cpq-audio-gpio.sh" \
-		"$(ROOTFSPATH)/usr/local/bin/cpq-audio-gpio.sh"
-	install -D -m 0644 "$(AUDIO_DIR)/system/cpq-audio-gpio.service" \
-		"$(ROOTFSPATH)/etc/systemd/system/cpq-audio-gpio.service"
+	install -D -m 0755 "$(AUDIO_DIR)/system/cpq-audio-recover.sh" \
+		"$(ROOTFSPATH)/usr/local/bin/cpq-audio-recover.sh"
+	install -D -m 0644 "$(AUDIO_DIR)/system/cpq-audio-recover.service" \
+		"$(ROOTFSPATH)/etc/systemd/system/cpq-audio-recover.service"
 	@if [ -n "$(ROOTFSPATH)" ]; then \
 		install -d "$(ROOTFSPATH)/etc/systemd/system/multi-user.target.wants"; \
-		ln -sf ../cpq-audio-gpio.service \
-			"$(ROOTFSPATH)/etc/systemd/system/multi-user.target.wants/cpq-audio-gpio.service"; \
+		ln -sf ../cpq-audio-recover.service \
+			"$(ROOTFSPATH)/etc/systemd/system/multi-user.target.wants/cpq-audio-recover.service"; \
 	else \
 		systemctl daemon-reload; \
-		systemctl enable cpq-audio-gpio.service; \
+		systemctl enable cpq-audio-recover.service; \
 	fi
 
 install-tools:
@@ -264,7 +264,7 @@ help:
 	@echo "  install-bq27220 Install the M5Stack BQ27220 driver (coexists with built-in)"
 	@echo "  install-imu     Install the BMI270/BMM350 IMU drivers and firmware"
 	@echo "  install-m5pmic  Install the M5PM1 PMIC driver"
-	@echo "  install-audio   Install audio drivers + UCM/WirePlumber/GPIO service"
+	@echo "  install-audio   Install audio drivers + UCM/WirePlumber/recovery service"
 	@echo "  install-dtb     Install a supplied, already merged complete DTB"
 	@echo "  install-uapi    Install the userspace OTA ioctl header"
 	@echo "  install-tools   Install CardputerQ userspace tools into /usr/local/bin"

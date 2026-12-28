@@ -299,10 +299,10 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
 
     if [ -n "$ROOTFSPATH" ]; then
         # Offline image build: do the systemctl enable equivalent without a
-        # running systemd. Online install-audio already enables the service.
+        # running systemd. Online install-audio already enables the recovery service.
         install -d "$ROOT/etc/systemd/system/multi-user.target.wants"
-        ln -sf ../cpq-audio-gpio.service \
-            "$ROOT/etc/systemd/system/multi-user.target.wants/cpq-audio-gpio.service"
+        ln -sf ../cpq-audio-recover.service \
+            "$ROOT/etc/systemd/system/multi-user.target.wants/cpq-audio-recover.service"
     fi
 
     [ -f "$ROOT/lib/firmware/bmi270-init-data.fw" ] ||

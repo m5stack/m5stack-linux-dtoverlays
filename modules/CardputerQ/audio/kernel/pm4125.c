@@ -5,6 +5,7 @@
 #include <linux/component.h>
 #include <linux/delay.h>
 #include <linux/device.h>
+#include <linux/gpio/consumer.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -66,6 +67,8 @@ struct pm4125_priv {
 	struct device_node *txnode;
 	struct regmap *regmap;
 	struct regmap *spmi_regmap;
+	/* Optional external speaker amplifier enable (AW8737A AMP_EN). */
+	struct gpio_desc *spk_amp_gpio;
 	/* mbhc module */
 	struct wcd_mbhc *wcd_mbhc;
 	struct wcd_mbhc_config mbhc_cfg;
@@ -577,6 +580,14 @@ static int pm4125_codec_enable_hphl_pa(struct snd_soc_dapm_widget *w,
 	return 0;
 }
 
+static void pm4125_codec_spk_amp_set(struct snd_soc_component *component, bool enable)
+{
+	struct pm4125_priv *pm4125 = snd_soc_component_get_drvdata(component);
+
+	if (pm4125->spk_amp_gpio)
+		gpiod_set_value_cansleep(pm4125->spk_amp_gpio, enable);
+}
+
 static int pm4125_codec_enable_lo_pa(struct snd_soc_dapm_widget *w,
 				     struct snd_kcontrol *kcontrol, int event)
 {
@@ -584,6 +595,8 @@ static int pm4125_codec_enable_lo_pa(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
+		/* Keep the amplifier off while the LOUT PA ramps up. */
+		pm4125_codec_spk_amp_set(component, false);
 		snd_soc_component_update_bits(component, PM4125_ANA_COMBOPA_CTL_5, 0x04, 0x00);
 		usleep_range(1000, 1010);
 		snd_soc_component_update_bits(component, PM4125_ANA_COMBOPA_CTL_4, 0x0F, 0x0F);
@@ -598,6 +611,17 @@ static int pm4125_codec_enable_lo_pa(struct snd_soc_dapm_widget *w,
 	case SND_SOC_DAPM_POST_PMU:
 		usleep_range(5000, 5010);
 		snd_soc_component_update_bits(component, PM4125_ANA_COMBOPA_CTL_4, 0x0F, 0x04);
+		/*
+		 * The external AW8737A amplifier sits downstream of the LOUT PA
+		 * in the DAPM graph, so its widget powers up before the PA.
+		 * Switch the GPIO here instead, once the PA has settled, to
+		 * avoid amplifying the PA power-up transient.
+		 */
+		pm4125_codec_spk_amp_set(component, true);
+		break;
+	case SND_SOC_DAPM_PRE_PMD:
+		/* Mute the amplifier before the LOUT PA starts powering down. */
+		pm4125_codec_spk_amp_set(component, false);
 		break;
 	case SND_SOC_DAPM_POST_PMD:
 		usleep_range(2000, 2010);
@@ -1395,8 +1419,15 @@ static const struct snd_soc_dapm_widget pm4125_dapm_widgets[] = {
 	SND_SOC_DAPM_INPUT("AMIC1"),
 	SND_SOC_DAPM_INPUT("AMIC2"),
 	SND_SOC_DAPM_INPUT("AMIC3"),
-	SND_SOC_DAPM_INPUT("IN1_HPHL"),
-	SND_SOC_DAPM_INPUT("IN2_HPHR"),
+	/*
+	 * RX inputs from the LPASS RX macro.  Model them as PGAs instead of
+	 * DAPM_INPUT endpoints: this card is not fully_routed, so an INPUT
+	 * endpoint would keep the whole RX path (and the speaker amplifier
+	 * on LOUT) powered whenever the UCM profile connects it, instead of
+	 * only while a playback stream is active.
+	 */
+	SND_SOC_DAPM_PGA("IN1_HPHL", SND_SOC_NOPM, 0, 0, NULL, 0),
+	SND_SOC_DAPM_PGA("IN2_HPHR", SND_SOC_NOPM, 0, 0, NULL, 0),
 
 	/* TX widgets */
 	SND_SOC_DAPM_ADC_E("ADC1", NULL, SND_SOC_NOPM, 0, 0, pm4125_codec_enable_adc,
@@ -1428,7 +1459,12 @@ static const struct snd_soc_dapm_widget pm4125_dapm_widgets[] = {
 	SND_SOC_DAPM_PGA_E("LO PGA", PM4125_ANA_COMBOPA_CTL, 7, 0, NULL, 0,
 			   pm4125_codec_enable_lo_pa,
 			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMU |
-			   SND_SOC_DAPM_POST_PMD),
+			   SND_SOC_DAPM_PRE_PMD | SND_SOC_DAPM_POST_PMD),
+	/* External AW8737A amplifier; its GPIO is switched by the LOUT PA
+	 * callback (pm4125_codec_enable_lo_pa) so it is enabled only after
+	 * the PA has settled and disabled before the PA powers down.
+	 */
+	SND_SOC_DAPM_PGA("LO_AMP", SND_SOC_NOPM, 0, 0, NULL, 0),
 	SND_SOC_DAPM_PGA_E("HPHL PGA", PM4125_ANA_HPHPA_CNP_CTL_2, 7, 0, NULL, 0,
 			   pm4125_codec_enable_hphl_pa,
 			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
@@ -1540,7 +1576,8 @@ static const struct snd_soc_dapm_route pm4125_audio_map[] = {
 
 	{ "LO_RDAC", "Switch", "RDAC3" },
 	{ "LO PGA", NULL, "LO_RDAC" },
-	{ "LO", NULL, "LO PGA" },
+	{ "LO_AMP", NULL, "LO PGA" },
+	{ "LO", NULL, "LO_AMP" },
 
 	{ "DMIC1_OUTPUT", NULL, "DMIC1_MIXER" },
 	{ "DMIC1_MIXER", "Switch", "DMIC1" },
@@ -1976,6 +2013,12 @@ static int pm4125_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	dev_set_drvdata(dev, pm4125);
+
+	pm4125->spk_amp_gpio = devm_gpiod_get_optional(dev, "spk-amp",
+						       GPIOD_OUT_LOW);
+	if (IS_ERR(pm4125->spk_amp_gpio))
+		return dev_err_probe(dev, PTR_ERR(pm4125->spk_amp_gpio),
+				     "Failed to get speaker amp GPIO\n");
 
 	chip_desc = devm_kmemdup(dev, &pm4125_regmap_irq_chip,
 				 sizeof(pm4125_regmap_irq_chip),

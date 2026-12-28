@@ -61,9 +61,9 @@ Rootfs (for each kernel in `KVERS`):
 | `/etc/udev/rules.d/` | CardputerQ keyboard/LCD rules and the TCA8418 keymap rule |
 | `/usr/share/keymaps/` | `tca8418_keypad_m5stack_keymap.map` |
 | `/usr/include/linux/m5io-hub-uapi.h` | Userspace OTA/ioctl UAPI header |
-| `/usr/local/bin/` | `m5hub_main_probe.py`, `m5io_hubdev.py`, `m5io_hub_ota.py`, `cpq-audio-gpio.sh` (`cardputerzeroq-boot-mode` is installed by the boot/system step below) |
+| `/usr/local/bin/` | `m5hub_main_probe.py`, `m5io_hubdev.py`, `m5io_hub_ota.py`, `cpq-audio-recover.sh` (`cardputerzeroq-boot-mode` is installed by the boot/system step below) |
 | `/usr/share/alsa/ucm2/`, `/etc/wireplumber/` | CardputerQ UCM and S16 WirePlumber rule |
-| `/etc/systemd/system/` | `cpq-audio-gpio.service` and its `multi-user.target.wants` enable link (online: enabled with `systemctl`) |
+| `/etc/systemd/system/` | `cpq-audio-recover.service` and its `multi-user.target.wants` enable link (online: enabled with `systemctl`) |
 
 Boot/ESP configuration:
 

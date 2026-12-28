@@ -1,0 +1,12 @@
+[Unit]
+Description=cpQ audio card recovery (restart WirePlumber if the UCM profile probe left Dummy Output)
+After=local-fs.target
+
+[Service]
+# Type=simple so the helper never delays multi-user.target: it waits for the
+# user session/PipeWire and exits on its own.
+Type=simple
+ExecStart=/usr/local/bin/cpq-audio-recover.sh
+
+[Install]
+WantedBy=multi-user.target

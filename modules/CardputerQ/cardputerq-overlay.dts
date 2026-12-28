@@ -110,6 +110,32 @@
                         output-high;
                         line-name = "SD_EN";
                     };
+
+                    /* MIC_EN (M5IO-HUB logic index 7) enables U49 -> AU_1V8,
+                     * which powers the PDM DMIC, the headset-mic analog
+                     * switch and the HS_DET pull-up.  The same rail is also
+                     * required for headphone/headset detection, so it cannot
+                     * be gated by the capture stream: keep it on via a hog,
+                     * applied as soon as this gpiochip registers and before
+                     * PipeWire/ACP probes the jack.
+                     */
+                    mic_en_hog: mic-en-hog {
+                        gpio-hog;
+                        gpios = <7 GPIO_ACTIVE_HIGH>;
+                        output-high;
+                        line-name = "MIC_EN";
+                    };
+
+                    /* MIC_SW (M5IO-HUB logic index 15) selects the CTIA
+                     * pinout of the headset-mic analog switch.  Static; keep
+                     * it high for the US CTIA headset.
+                     */
+                    mic_sw_hog: mic-sw-hog {
+                        gpio-hog;
+                        gpios = <15 GPIO_ACTIVE_HIGH>;
+                        output-high;
+                        line-name = "MIC_SW";
+                    };
                 };
 
                 m5io_hub_backlight: backlight {
@@ -528,6 +554,20 @@
             pinctrl-0 = <&dmic01_active>;
             pinctrl-names = "default";
             qcom,dmic-sample-rate = <4800000>;
+        };
+    };
+
+    /* AMP_EN (M5IO-HUB logic index 11) drives the AW8737A speaker amplifier.
+     * Give the PM4125 codec driver the line so its "LO_AMP" DAPM widget can
+     * enable the amplifier only while the LOUT playback path is powered.
+     * The codec driver claims it with GPIOD_OUT_LOW, so the amplifier stays
+     * off until a speaker stream starts.
+     */
+    fragment@14 {
+        target = <&pmic4125_codec>;
+
+        __overlay__ {
+            spk-amp-gpios = <&m5io_hub_gpio 11 GPIO_ACTIVE_HIGH>;
         };
     };
 

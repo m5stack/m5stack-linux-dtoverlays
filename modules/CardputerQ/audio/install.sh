@@ -7,7 +7,7 @@
 # Arduino UNO Q itself; the kernel headers for the running kernel must be
 # installed under /lib/modules/$(uname -r)/build).
 #
-#   ./install.sh            kernel modules + UCM + WirePlumber rule + GPIO service
+#   ./install.sh            kernel modules + UCM + WirePlumber rule + recovery service
 #   ./install.sh --no-kernel  skip building/installing the codec modules
 #
 # Reboot afterwards so the patched codec modules are loaded.
@@ -32,10 +32,10 @@ fi
 install -Dm644 ucm/Arduino-Imola-1.0.conf  /usr/share/alsa/ucm2/conf.d/qcm2290/Arduino-Imola-1.0.conf
 install -Dm644 ucm/Arduino-Imola-HiFi.conf /usr/share/alsa/ucm2/Qualcomm/qcm2290/Arduino-Imola-HiFi.conf
 install -Dm644 system/50-cpq-s16.conf      /etc/wireplumber/wireplumber.conf.d/50-cpq-s16.conf
-install -Dm755 system/cpq-audio-gpio.sh    /usr/local/bin/cpq-audio-gpio.sh
-install -Dm644 system/cpq-audio-gpio.service /etc/systemd/system/cpq-audio-gpio.service
+install -Dm755 system/cpq-audio-recover.sh    /usr/local/bin/cpq-audio-recover.sh
+install -Dm644 system/cpq-audio-recover.service /etc/systemd/system/cpq-audio-recover.service
 
 systemctl daemon-reload
-systemctl enable cpq-audio-gpio.service
+systemctl enable cpq-audio-recover.service
 
-echo "installed. reboot to load the codec modules and apply the GPIO service."
+echo "installed. reboot to load the codec modules and apply the recovery service."
