@@ -289,10 +289,44 @@ static void wcd_micbias_disable(struct wcd_mbhc *mbhc)
 	}
 }
 
+/*
+ * CardputerQ carrier boards wire HS_DET through the jack's mechanical switch
+ * and an external pull-up to AU_1V8, which leaves the PM4125 MBHC comparator
+ * polarity opposite to the board the generic WCD MBHC sequence assumes:
+ * SWCH_LEVEL_REMOVE reads 1 while a plug is present and 0 when the jack is
+ * empty, and the MECH_DETECTION_TYPE phase bit therefore maps 0 to insertion
+ * and 1 to removal.  cardputerq-overlay.dts marks those codecs with
+ * "qcom,hs-det-inverted"; the switch-IRQ handler swaps the insert/remove
+ * branches for them and the legacy final jack inversion is skipped.
+ */
+static bool wcd_mbhc_hs_det_inverted(struct wcd_mbhc *mbhc)
+{
+	return mbhc->dev && mbhc->dev->of_node &&
+	       of_device_is_compatible(mbhc->dev->of_node, "qcom,pm4125-codec") &&
+	       of_property_read_bool(mbhc->dev->of_node, "qcom,hs-det-inverted");
+}
+
+/*
+ * The CardputerQ carrier ties HS_DET into the headphone/right-channel network
+ * (R92 to HPH_R, R88 pull-up to AU_1V8, Q7/R83/C79), so the MBHC ADC reads
+ * several hundred mV on both HPHL and HPHR whenever a plug is present.  The
+ * generic ground/mic-swap detector then turns every headphone into
+ * MBHC_PLUG_TYPE_GND_MIC_SWAP and drops the insertion report again.  The
+ * carrier selects CTIA/OMTP statically through the MIC_SW gpio, so the
+ * cross-connection check is not needed there; "qcom,mbhc-no-cross-conn"
+ * (set by cardputerq-overlay.dts) skips it.
+ */
+static bool wcd_mbhc_no_cross_conn(struct wcd_mbhc *mbhc)
+{
+	return mbhc->dev && mbhc->dev->of_node &&
+	       of_property_read_bool(mbhc->dev->of_node, "qcom,mbhc-no-cross-conn");
+}
+
 static void wcd_mbhc_jack_report(struct wcd_mbhc *mbhc, int status, int mask)
 {
 	if (mbhc->dev && mbhc->dev->of_node &&
-	    of_device_is_compatible(mbhc->dev->of_node, "qcom,pm4125-codec")) {
+	    of_device_is_compatible(mbhc->dev->of_node, "qcom,pm4125-codec") &&
+	    !of_property_read_bool(mbhc->dev->of_node, "qcom,hs-det-inverted")) {
 		int inv = mask & (SND_JACK_HEADPHONE | SND_JACK_MICROPHONE |
 				  SND_JACK_LINEOUT | SND_JACK_MECHANICAL);
 
@@ -526,7 +560,7 @@ static void mbhc_plug_detect_fn(struct work_struct *work)
 	struct wcd_mbhc *mbhc = container_of(work, struct wcd_mbhc, mbhc_plug_detect_work);
 	struct snd_soc_component *component = mbhc->component;
 	enum snd_jack_types jack_type;
-	bool detection_type;
+	bool detection_type, hs_det_inverted;
 
 	mutex_lock(&mbhc->lock);
 
@@ -534,10 +568,27 @@ static void mbhc_plug_detect_fn(struct work_struct *work)
 
 	wcd_mbhc_cancel_pending_work(mbhc);
 
-	detection_type = wcd_mbhc_read_field(mbhc, WCD_MBHC_MECH_DETECTION_TYPE);
+	hs_det_inverted = wcd_mbhc_hs_det_inverted(mbhc);
 
-	/* Set the detection type appropriately */
-	wcd_mbhc_write_field(mbhc, WCD_MBHC_MECH_DETECTION_TYPE, !detection_type);
+	if (hs_det_inverted) {
+		/*
+		 * On inverted-HS_DET boards the alternating phase bit is not a
+		 * reliable event indicator (its boot phase is arbitrary); use
+		 * the switch level instead.  SWCH_LEVEL_REMOVE reads 1 while a
+		 * plug is present here, and the comparator must be armed for
+		 * the opposite edge: removal (phase 1) while present, insertion
+		 * (phase 0) while empty.
+		 */
+		detection_type =
+			wcd_mbhc_read_field(mbhc, WCD_MBHC_SWCH_LEVEL_REMOVE) != 0;
+		wcd_mbhc_write_field(mbhc, WCD_MBHC_MECH_DETECTION_TYPE,
+				     detection_type ? 1 : 0);
+	} else {
+		detection_type = wcd_mbhc_read_field(mbhc, WCD_MBHC_MECH_DETECTION_TYPE);
+
+		/* Set the detection type appropriately */
+		wcd_mbhc_write_field(mbhc, WCD_MBHC_MECH_DETECTION_TYPE, !detection_type);
+	}
 
 	/* Enable micbias ramp */
 	if (mbhc->mbhc_cb->mbhc_micb_ramp_control)
@@ -1186,7 +1237,8 @@ static void wcd_correct_swch_plug(struct work_struct *work)
 
 	/* Check for cross connection */
 	do {
-		cross_conn = wcd_check_cross_conn(mbhc);
+		cross_conn = wcd_mbhc_no_cross_conn(mbhc) ? 0 :
+			wcd_check_cross_conn(mbhc);
 		try++;
 	} while (try < mbhc->swap_thr);
 
@@ -1253,7 +1305,8 @@ correct_plug_type:
 
 		if ((output_mv <= hs_threshold) && !is_pa_on) {
 			/* Check for cross connection*/
-			cross_conn = wcd_check_cross_conn(mbhc);
+			cross_conn = wcd_mbhc_no_cross_conn(mbhc) ? 0 :
+				wcd_check_cross_conn(mbhc);
 			if (cross_conn > 0) { /* cross-connection */
 				pt_gnd_mic_swap_cnt++;
 				if (pt_gnd_mic_swap_cnt < mbhc->swap_thr)

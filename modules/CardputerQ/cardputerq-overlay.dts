@@ -568,6 +568,21 @@
 
         __overlay__ {
             spk-amp-gpios = <&m5io_hub_gpio 11 GPIO_ACTIVE_HIGH>;
+            /* The carrier's HS_DET circuit (R88 pull-up to AU_1V8 and the
+             * jack's mechanical switch) leaves the MBHC comparator polarity
+             * opposite to the generic WCD MBHC sequence: SWCH_LEVEL_REMOVE
+             * reads 1 while a plug is present.  wcd-mbhc-v2.c uses this to
+             * swap its insert/remove branches and skips the legacy final
+             * jack-status inversion.
+             */
+            qcom,hs-det-inverted;
+            /* The carrier's HS_DET/HPH_R network makes the MBHC ADC read
+             * several hundred mV on HPHL/HPHR with any plug, which the
+             * generic ground/mic-swap detector reports as a crossed plug and
+             * then removes the insertion again.  MIC_SW selects CTIA/OMTP in
+             * hardware, so skip the cross-connection check.
+             */
+            qcom,mbhc-no-cross-conn;
         };
     };
 

@@ -69,16 +69,26 @@ slightly higher.
 
 ### wcd-mbhc-v2
 
-On the carrier board HS_DET reads 1.8 V when plugged and 0 V when unplugged, i.e. the
-opposite of the WCD MBHC default polarity. For `qcom,pm4125-codec`,
-`wcd_mbhc_jack_report()` inverts the final reported HP / MIC / LINEOUT / MECHANICAL
-bits. The MBHC internal ADC and `current_plug` still operate with the inverted
-polarity, so only look at the kcontrol / input events — do not use `0x305A`/`0x305F`
-to tell whether the jack is physically plugged in. Inline buttons are not inverted and
-are unverified.
+The CardputerQ carrier's HS_DET circuit (R88 pull-up to AU_1V8, the jack's mechanical
+switch and the HPH_R/Q7 network) leaves the PM4125 MBHC comparator polarity opposite
+to the generic WCD MBHC sequence, so the switch-IRQ phase bit
+(`MECH_DETECTION_TYPE`) no longer maps reliably to insertion/removal and its boot
+phase is arbitrary. `cardputerq-overlay.dts` marks the codec with
+`qcom,hs-det-inverted`; for that property `mbhc_plug_detect_fn()` ignores the phase
+bit, decides insertion vs removal from `SWCH_LEVEL_REMOVE` (reads 1 while a plug is
+present, 0 when the jack is empty), and arms `MECH_DETECTION_TYPE` for the opposite
+edge. Nodes without the property keep the legacy behaviour, including the final
+HP / MIC / LINEOUT / MECHANICAL inversion in `wcd_mbhc_jack_report()`. Do not use
+`0x305A`/`0x305F` to tell whether the jack is physically plugged in when the legacy
+inversion path is active. Inline buttons are not inverted and are unverified.
 
-Long term this should become a DT property (e.g. `qcom,hs-det-inverted`) or be inverted
-in hardware.
+The carrier's HS_DET/HPH_R network also makes the MBHC ADC read several hundred mV on
+both HPHL and HPHR whenever a plug is present. The generic cross-connection
+(ground/mic swap) detector would therefore classify every plug as
+`MBHC_PLUG_TYPE_GND_MIC_SWAP` and drop the insertion report again after the 3 s
+correction loop. Because `MIC_SW` selects CTIA/OMTP statically in hardware, the
+carrier marks the codec with `qcom,mbhc-no-cross-conn` and `wcd_correct_swch_plug()`
+skips the cross-connection checks when that property is set.
 
 ## Power / GPIO control
 
@@ -235,6 +245,12 @@ wpctl status                                       # see table below
 | Unplugged | Speaker | DMIC | `HiFi (DMIC, Speaker)` |
 | 3-pole headphones | Headphones | DMIC | `HiFi (DMIC, Headphones)` |
 | 4-pole headset | Headphones | Headset Mic | `HiFi (Headphones, Headset Mic)` |
+
+With `qcom,hs-det-inverted` + `qcom,mbhc-no-cross-conn`: a 3-pole headphone reports
+`Headphone Jack=on`, `Mic Jack=off` (`SW_HEADPHONE_INSERT=1`,
+`SW_JACK_PHYSICAL_INSERT=1`); a 4-pole CTIA headset reports both jacks on; unplugging
+reports both off. Boot with a plug already inserted is detected through the initial
+switch IRQ.
 
 Direct recording (bypassing PipeWire):
 
