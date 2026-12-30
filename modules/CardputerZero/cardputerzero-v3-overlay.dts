@@ -420,6 +420,13 @@
             };
         };
     };
+
+    fragment@7 {
+        target-path = "/soc/mmcnr@7e300000/wifi@1";
+        __overlay__ {
+            brcm,ccode-map-trivial;
+        };
+    };
 };
 
 
