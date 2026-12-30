@@ -87,7 +87,6 @@ tca8418@34 {
 
 The property is **not set by default** in the shipped overlays:
 
-- `modules/CardputerZero/cardputerzero-v3-overlay.dts`
 - `modules/CardputerZero/cardputerzero-v5-overlay.dts`
 - `modules/tca8418-1.0/tca8418_m5stack.dts`
 

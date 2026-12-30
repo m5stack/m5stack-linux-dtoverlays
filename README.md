@@ -9,7 +9,7 @@ configuration, userspace tools, examples, and documentation.
 | Product | Hardware | Where to start |
 | --- | --- | --- |
 | **CM4Stack** | Raspberry Pi CM4 (BCM2711) | [overlays/cm4stack/README.md](overlays/cm4stack/README.md), `modules/m5stack-cm4/`, `modules/aw882xx/` |
-| **Cardputer Zero** | Raspberry Pi CM0 (v3/V0.3 and v5/V0.5 revisions) | `modules/CardputerZero/` and the peripheral modules below |
+| **Cardputer Zero** | Raspberry Pi CM0 (v5/V0.5 revision) | `modules/CardputerZero/` and the peripheral modules below |
 | **Cardputer.Q** | Arduino UNO Q (QRB2210 / qcm2290 + PM4125) carrier board with M5IO-HUB | [modules/CardputerQ/README.md](modules/CardputerQ/README.md), [modules/CardputerQ/audio/README.md](modules/CardputerQ/audio/README.md) |
 
 Product documentation for CoreMP135 and UnitV3 is available under
@@ -30,7 +30,7 @@ Product documentation for CoreMP135 and UnitV3 is available under
 
 `firmware/Cm4Stack/` mirrors the CM4Stack files in `overlays/cm4stack/`, while
 `firmware/CardputerZero/` contains legacy reference files: build the current
-Cardputer Zero v3/v5 overlays from `modules/CardputerZero/`.
+Cardputer Zero v5 overlay from `modules/CardputerZero/`.
 
 ## Prerequisites
 
@@ -78,17 +78,17 @@ sources are in `modules/m5stack-cm4/`.
 
 ### Cardputer Zero
 
-Cardputer Zero (Raspberry Pi CM0) support for the v3/V0.3 and v5/V0.5
-revisions is in `modules/CardputerZero/`.
+Cardputer Zero (Raspberry Pi CM0) support for the v5/V0.5 revision is in
+`modules/CardputerZero/`.
 
 ```sh
-# Build overlays and modules; add CONFIG_CARDPUTERO_V0_5=y for v5
+# Build overlays and modules
 make -C modules/CardputerZero all
 
 # Install overlays and drivers, including dependent peripheral modules
 sudo make -C modules/CardputerZero install
 
-# Update /boot/firmware/config.txt for the selected revision
+# Update /boot/firmware/config.txt
 sudo make -C modules/CardputerZero config_setup
 ```
 
@@ -173,7 +173,7 @@ Cardputer.Q userspace helpers:
 
 | Module | Purpose | Target |
 | --- | --- | --- |
-| [CardputerZero](modules/CardputerZero/Makefile) | Board overlays (v3/v5), powerfail, audio, GPIO forwarder, LED rules | Cardputer Zero |
+| [CardputerZero](modules/CardputerZero/Makefile) | Board overlay (v5), powerfail, audio, GPIO forwarder, LED rules | Cardputer Zero |
 | [CardputerQ](modules/CardputerQ/README.md) | M5IO-HUB host stack, overlay, UAPI, audio stack, tools, installer | Cardputer.Q |
 | [m5stack-cm4](modules/m5stack-cm4/Makefile) | CM4Stack overlay (display, touch, RTC) | CM4Stack |
 | [aw882xx](modules/aw882xx/README.md) | AW88298 smart PA driver | CM4Stack |

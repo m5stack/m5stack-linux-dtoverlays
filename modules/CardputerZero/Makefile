@@ -11,15 +11,14 @@ ARCH ?= $(shell uname -m)
 kernel_ko := powerfail_suo.ko cardputerzero-audio.ko gpio-forwarder.ko
 
 # Multiple dts targets, separated by spaces; omit the .dts suffix
-Target_dts := cardputerzero-v5-overlay cardputerzero-v3-overlay spk-gpio24-high-overlay spi0-spidev2-gpio22-overlay camera-gpio16-high-overlay camera-py12-high-overlay mic-pyg4-high-overlay
+Target_dts := cardputerzero-v5-overlay spk-gpio24-high-overlay spi0-spidev2-gpio22-overlay camera-gpio16-high-overlay camera-py12-high-overlay mic-pyg4-high-overlay
 
 Target_dtbo := $(addsuffix .dtbo,$(Target_dts))
 
-ifeq ($(CONFIG_CARDPUTERO_V0_5),y)
+# Cardputer Zero v5 (V0.5) is the supported revision.
 DTS_CC_FLAGS := -DCONFIG_CARDPUTERO_V0_5=1
 export CONFIG_CARDPUTERO_V0_5
 export DTS_CC_FLAGS
-endif
 
 obj-m += $(patsubst %.ko,%.o,$(kernel_ko))
 
@@ -56,9 +55,7 @@ install: all install_dts install_ko
 	if [ -d '../m5ioe1-1.0' ] ; then $(MAKE) -C ../m5ioe1-1.0 install ; fi
 	if [ -d '../st7789v-1.0' ] ; then $(MAKE) -C ../st7789v-1.0 install ; fi
 	if [ -d '../tca8418-1.0' ] ; then $(MAKE) -C ../tca8418-1.0 install ; fi
-ifeq ($(CONFIG_CARDPUTERO_V0_5),y)
-	if [ -d '../imu-1.0' ] ; 		then cd ../imu-1.0 ; $(MAKE)  install ; fi
-endif
+	if [ -d '../imu-1.0' ] ; then $(MAKE) -C ../imu-1.0 install ; fi
 	echo "ok"
 
 config_setup: install_led_permissions
@@ -76,28 +73,18 @@ config_setup: install_led_permissions
 	python3 /opt/rpi-config.py --no-backup section-del all dtoverlay lsm6ds3tr-overlay
 	python3 /opt/rpi-config.py --no-backup section-del all dtoverlay pwm-ir-tx,gpio_pin=12,func=4
 	python3 /opt/rpi-config.py --no-backup section-del all dtoverlay cardputerzero-overlay
-	python3 /opt/rpi-config.py --no-backup section-del all dtoverlay cardputerzero-v3-overlay
 	python3 /opt/rpi-config.py --no-backup section-del all dtoverlay cardputerzero-v5-overlay
 	python3 /opt/rpi-config.py --no-backup section-del all dtoverlay camera-gpio16-high-overlay
 	python3 /opt/rpi-config.py --no-backup section-del all dtoverlay bq27220
-	python3 /opt/rpi-config.py --no-backup section-del all dtoverlay bq27220_v3
 	python3 /opt/rpi-config.py --no-backup section-del all dtoverlay bq27220_v5
 	python3 /opt/rpi-config.py --no-backup section-del all dtoverlay gpio-ir,gpio_pin=13,gpio_pull=up
 	python3 /opt/rpi-config.py --no-backup section-del all dtoverlay gpio-ir-tx,gpio_pin=12
 	python3 /opt/rpi-config.py --no-backup section-del all dtoverlay bmi270_overlay
 	python3 /opt/rpi-config.py --no-backup section-del all dtoverlay bmi270_bmm150_overlay
 
-ifeq ($(CONFIG_CARDPUTERO_V0_5),y)
 	python3 /opt/rpi-config.py --no-backup section-add all dtoverlay cardputerzero-v5-overlay
 	python3 /opt/rpi-config.py --no-backup section-add all dtoverlay bq27220_v5
 	python3 /opt/rpi-config.py --no-backup section-add all dtoverlay bmi270_bmm150_overlay
-else
-	python3 /opt/rpi-config.py --no-backup section-add all dtoverlay cardputerzero-v3-overlay
-	python3 /opt/rpi-config.py --no-backup section-add all dtoverlay bq27220_v3
-	python3 /opt/rpi-config.py --no-backup section-add all dtoverlay spk-gpio24-high-overlay
-	python3 /opt/rpi-config.py --no-backup section-add all dtoverlay bmi270_overlay
-	python3 /opt/rpi-config.py --no-backup section-add all dtoverlay camera-gpio16-high-overlay
-endif
 	python3 /opt/rpi-config.py --no-backup section-add all dtoverlay gpio-ir,gpio_pin=13,gpio_pull=up
 	python3 /opt/rpi-config.py --no-backup section-add all dtoverlay gpio-ir-tx,gpio_pin=12
 	python3 /opt/rpi-config.py --no-backup section-add all gpio      4=op,dl
