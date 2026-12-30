@@ -499,4 +499,18 @@
             };
         };
     };
+
+    /*
+     * The CM0 Wi-Fi node carries no brcm,ccode-map, so brcmfmac never
+     * forwards the configured regulatory country to the CYW43439 firmware
+     * and the firmware keeps its default US channel plan (channels 1-11).
+     * The CLM blob for this board uses ISO3166 codes at revision 0, which
+     * is exactly what the trivial mapping sends.
+     */
+    fragment@7 {
+        target-path = "/soc/mmcnr@7e300000/wifi@1";
+        __overlay__ {
+            brcm,ccode-map-trivial;
+        };
+    };
 };
